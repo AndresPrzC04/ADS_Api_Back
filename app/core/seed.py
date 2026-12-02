@@ -16,6 +16,7 @@ def seed_catalogos_base(session: Session) -> None:
         CatPartidas,
         CatSubpartidas,
         CatTipoConcepto,
+        CatTipoDocumentoPrevio,
         CatTipoEnsayo,
         CatTipoEstimacion,
         CatTipoNotaBitacora,
@@ -250,17 +251,91 @@ def seed_catalogos_base(session: Session) -> None:
                 CatTipoEnsayo(clave=clave, nombre=nombre, norma_referencia=norma, activo=True)
             )
 
-    if not session.exec(select(Usuarios).where(Usuarios.correo == "admin@obraspublicas.gob.mx")).first():
-        session.add(
-            Usuarios(
-                id_rol_usuario=mapa_roles["ADMINISTRADOR"],
-                nombre_completo="Administrador Titular",
-                correo="admin@obraspublicas.gob.mx",
-                password_hash=get_password_hash("Admin1234!"),
-                firma_electronica=get_password_hash("FIRMA-ADMIN-01"),
-                activo=True,
+    tipos_doc_previo_base = [
+        ("AUTORIZACION_PRESUPUESTAL", "Oficio de autorización presupuestal", "PLANEACION", True),
+        ("PROYECTO_EJECUTIVO", "Estudios y proyecto ejecutivo / planos", "PLANEACION", True),
+        ("PERMISOS_LICENCIAS", "Permisos, licencias y derechos de vía", "PLANEACION", True),
+        ("FALLO_ADJUDICACION", "Bases y acta de fallo de adjudicación", "CONTRATACION", True),
+        ("CONTRATO_FIRMADO", "Contrato de obra pública firmado", "CONTRATACION", True),
+        ("FIANZA_CUMPLIMIENTO", "Póliza de fianza de cumplimiento (10%)", "CONTRATACION", True),
+        ("FIANZA_ANTICIPO", "Póliza de garantía de anticipo", "CONTRATACION", True),
+        ("DESIGNACION_RESIDENTE", "Oficio de designación de Residente / Superintendente", "INICIO_OPERATIVO", True),
+        ("ENTREGA_INMUEBLE", "Acta de puesta a disposición del inmueble", "INICIO_OPERATIVO", True),
+        ("OTRO_PREVIO", "Otro documento previo al inicio", "INICIO_OPERATIVO", False),
+    ]
+    for clave, nombre, bloque, oblig_rec in tipos_doc_previo_base:
+        if not session.exec(
+            select(CatTipoDocumentoPrevio).where(CatTipoDocumentoPrevio.clave == clave)
+        ).first():
+            session.add(
+                CatTipoDocumentoPrevio(
+                    clave=clave,
+                    nombre=nombre,
+                    bloque=bloque,
+                    obligatorio_recomendado=oblig_rec,
+                    activo=True,
+                )
             )
-        )
+
+    usuarios_semilla = [
+        (
+            "ADMINISTRADOR",
+            "Administrador Titular",
+            "admin@obraspublicas.gob.mx",
+            None,
+            "Admin1234!",
+            "FIRMA-ADMIN-01",
+        ),
+        (
+            "DIRECTIVO",
+            "Directivo Titular de Obras",
+            "directivo@obraspublicas.gob.mx",
+            None,
+            "Directivo1234!",
+            None,
+        ),
+        (
+            "RESIDENTE",
+            "Residente de Obra Titular",
+            "residente@obraspublicas.gob.mx",
+            "RESI850101AB1",
+            "Residente1234!",
+            "FIRMA-RES-01",
+        ),
+        (
+            "SUPERVISOR",
+            "Supervisor Técnico de Obra",
+            "supervisor@obraspublicas.gob.mx",
+            "SUPV860202CD2",
+            "Supervisor1234!",
+            "FIRMA-SUP-01",
+        ),
+        (
+            "SUPERINTENDENTE",
+            "Superintendente de Construcción",
+            "superintendente@obraspublicas.gob.mx",
+            "SUPT870303EF3",
+            "Superint1234!",
+            "FIRMA-SUPT-01",
+        ),
+    ]
+    for rol_nom, nombre_c, correo_u, rfc_u, pwd_u, firma_u in usuarios_semilla:
+        usr = session.exec(select(Usuarios).where(Usuarios.correo == correo_u)).first()
+        if not usr:
+            session.add(
+                Usuarios(
+                    id_rol_usuario=mapa_roles[rol_nom],
+                    nombre_completo=nombre_c,
+                    correo=correo_u,
+                    rfc=rfc_u,
+                    password_hash=get_password_hash(pwd_u),
+                    firma_electronica=get_password_hash(firma_u) if firma_u else None,
+                    activo=True,
+                )
+            )
+        elif rfc_u is not None and not usr.rfc:
+            usr.rfc = rfc_u
+            session.add(usr)
 
     session.commit()
 

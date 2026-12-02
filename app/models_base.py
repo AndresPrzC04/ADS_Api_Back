@@ -10,7 +10,7 @@ def utc_now() -> datetime:
 
 
 # =============================================================================
-# BLOQUE 1: CATÁLOGOS MAESTROS INSTITUCIONALES (32 Tablas en 3NF Estricta)
+# BLOQUE 1: CATÁLOGOS MAESTROS INSTITUCIONALES (34 Tablas en 3NF Estricta)
 # =============================================================================
 
 # 1. Catálogo de Roles Únicos del Sistema
@@ -157,6 +157,24 @@ class CatTipoEnsayo(SQLModel, table=True):
     activo: bool = Field(default=True)
 
 
+# 11b. Catálogo de Tipos de Documento Previo al Inicio de Obra (3NF)
+class CatTipoDocumentoPrevio(SQLModel, table=True):
+    __tablename__ = "cat_tipo_documento_previo"
+    __table_args__ = (
+        CheckConstraint(
+            "bloque IN ('PLANEACION', 'CONTRATACION', 'INICIO_OPERATIVO')",
+            name="chk_bloque_tipo_doc_previo",
+        ),
+    )
+
+    id_tipo_doc: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
+    clave: str = Field(max_length=60, unique=True, index=True)
+    nombre: str = Field(max_length=150)
+    bloque: str = Field(max_length=40)
+    obligatorio_recomendado: bool = Field(default=True)
+    activo: bool = Field(default=True)
+
+
 # 12. Catálogo de Tipos de Acción de Auditoría
 class TipoAccion(SQLModel, table=True):
     __tablename__ = "tipo_accion"
@@ -175,6 +193,9 @@ class Contratistas(SQLModel, table=True):
     id_contratista: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
     rfc: str = Field(max_length=13, unique=True, index=True)
     razon_social: str = Field(max_length=255)
+    registro_iva: Optional[str] = Field(default=None, max_length=100)
+    registro_cmic: Optional[str] = Field(default=None, max_length=100)
+    registro_padron: Optional[str] = Field(default=None, max_length=100)
     activo: bool = Field(default=True)
 
     contratos: List["Contratos"] = Relationship(back_populates="contratista")
@@ -204,17 +225,25 @@ class CatCorreosAutorizados(SQLModel, table=True):
 # 15. Usuarios
 class Usuarios(SQLModel, table=True):
     __tablename__ = "usuarios"
+    __table_args__ = (
+        CheckConstraint(
+            "rfc IS NULL OR (length(rfc) >= 12 AND length(rfc) <= 13)",
+            name="chk_usuario_rfc_longitud",
+        ),
+    )
 
     id_usuario: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
     id_rol_usuario: int = Field(foreign_key="rol_usuario.id_rol_usuario")
     nombre_completo: str = Field(max_length=255)
     correo: str = Field(max_length=150, unique=True, index=True)
+    rfc: Optional[str] = Field(default=None, max_length=13, unique=True, index=True)
     password_hash: str = Field(max_length=255)
     firma_electronica: Optional[str] = Field(default=None, max_length=255)
     activo: bool = Field(default=True)
 
     rol: Optional[RolUsuario] = Relationship(back_populates="usuarios")
     asignaciones: List["ObrasAsignaciones"] = Relationship(back_populates="usuario")
+    firmas_bitacora: List["BitacoraNotasFirmas"] = Relationship(back_populates="usuario")
 
 
 # 16. Obras Públicas
@@ -228,6 +257,7 @@ class Obras(SQLModel, table=True):
     id_obra: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
     id_estatus: int = Field(foreign_key="cat_estatus.id_estatus")
     nombre_obra: str = Field(max_length=255)
+    lugar_obra: Optional[str] = Field(default=None, max_length=255)
     presupuesto_total: Decimal = Field(sa_column=Column(Numeric(15, 2), nullable=False))
     fecha_inicio: date
     fecha_fin: date
@@ -278,6 +308,9 @@ class Contratos(SQLModel, table=True):
     id_contratista: int = Field(foreign_key="contratistas.id_contratista")
     id_estatus: int = Field(foreign_key="cat_estatus.id_estatus")
     numero_contrato: str = Field(max_length=100, unique=True, index=True)
+    fecha_contrato: Optional[date] = Field(default=None)
+    numero_adendum: Optional[str] = Field(default=None, max_length=100)
+    fecha_adendum: Optional[date] = Field(default=None)
     monto_contrato: Decimal = Field(sa_column=Column(Numeric(15, 2), nullable=False))
     monto_anticipo: Decimal = Field(
         default=Decimal("0.00"), sa_column=Column(Numeric(15, 2), nullable=False)
@@ -288,9 +321,34 @@ class Contratos(SQLModel, table=True):
     contratista: Optional[Contratistas] = Relationship(back_populates="contratos")
     estatus: Optional[CatEstatus] = Relationship()
     polizas: List["Polizas"] = Relationship(back_populates="contrato")
+    anticipos: List["ContratoAnticipos"] = Relationship(back_populates="contrato")
 
 
-# 19. Pólizas de Fianza
+# 19. Anticipos Contractuales por Ejercicio Fiscal (3NF)
+class ContratoAnticipos(SQLModel, table=True):
+    __tablename__ = "contrato_anticipos"
+    __table_args__ = (
+        UniqueConstraint("id_contrato", "ejercicio_fiscal", name="uq_anticipo_contrato_anio"),
+        CheckConstraint("ejercicio_fiscal >= 2000", name="chk_ejercicio_fiscal_min"),
+        CheckConstraint("monto_anticipo > 0", name="chk_contrato_anticipo_positivo"),
+        CheckConstraint(
+            "porcentaje_amortizacion_default >= 0 AND porcentaje_amortizacion_default <= 1",
+            name="chk_pct_amort_default_rango"
+        ),
+    )
+
+    id_anticipo: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
+    id_contrato: int = Field(foreign_key="contratos.id_contrato", index=True)
+    ejercicio_fiscal: int
+    monto_anticipo: Decimal = Field(sa_column=Column(Numeric(15, 2), nullable=False))
+    porcentaje_amortizacion_default: Decimal = Field(
+        default=Decimal("0.1000"), sa_column=Column(Numeric(5, 4), nullable=False)
+    )
+
+    contrato: Optional[Contratos] = Relationship(back_populates="anticipos")
+
+
+# 20. Pólizas de Fianza
 class Polizas(SQLModel, table=True):
     __tablename__ = "polizas"
 
@@ -298,6 +356,7 @@ class Polizas(SQLModel, table=True):
     id_contrato: int = Field(foreign_key="contratos.id_contrato", index=True)
     id_tipo_poliza: int = Field(foreign_key="cat_tipo_poliza.id_tipo_poliza")
     numero_poliza: str = Field(max_length=100, unique=True, index=True)
+    fecha_emision: Optional[date] = Field(default=None)
     fecha_vencimiento: date
     archivo_poliza: str = Field(max_length=255)
 
@@ -305,7 +364,7 @@ class Polizas(SQLModel, table=True):
     tipo_poliza: Optional[CatTipoPoliza] = Relationship()
 
 
-# 20. Conceptos Asignados por Obra (3NF: Tabla asociativa Obras <-> Cat_Conceptos_Maestro)
+# 21. Conceptos Asignados por Obra (3NF: Tabla asociativa Obras <-> Cat_Conceptos_Maestro)
 class ObraConceptos(SQLModel, table=True):
     __tablename__ = "obra_conceptos"
     __table_args__ = (
@@ -313,6 +372,10 @@ class ObraConceptos(SQLModel, table=True):
         CheckConstraint("cantidad_presupuestada >= 0", name="chk_cant_presupuestada"),
         CheckConstraint("cantidad_adicional_autorizada >= 0", name="chk_cant_adicional"),
         CheckConstraint("precio_unitario > 0", name="chk_precio_unitario_positivo"),
+        CheckConstraint(
+            "fecha_inicio_programada IS NULL OR fecha_fin_programada IS NULL OR fecha_fin_programada >= fecha_inicio_programada",
+            name="chk_fechas_programadas_concepto"
+        ),
     )
 
     id_obra_concepto: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
@@ -326,6 +389,8 @@ class ObraConceptos(SQLModel, table=True):
         default=Decimal("0.00"), sa_column=Column(Numeric(15, 2), nullable=False)
     )
     precio_unitario: Decimal = Field(sa_column=Column(Numeric(15, 2), nullable=False))
+    fecha_inicio_programada: Optional[date] = Field(default=None)
+    fecha_fin_programada: Optional[date] = Field(default=None)
     dictamen_apu_url: Optional[str] = Field(default=None, max_length=255)
     autorizado_por_residente: bool = Field(default=True)
 
@@ -335,11 +400,11 @@ class ObraConceptos(SQLModel, table=True):
     pruebas_calidad: List["ControlCalidadPruebas"] = Relationship(back_populates="obra_concepto")
 
 
-# 21. Estimaciones de Obra
+# 22. Estimaciones de Obra
 class Estimaciones(SQLModel, table=True):
     __tablename__ = "estimaciones"
     __table_args__ = (
-        UniqueConstraint("id_obra", "numero_estimacion", name="uq_numero_estimacion_obra"),
+        UniqueConstraint("id_obra", "id_tipo_estimacion", "numero_estimacion", name="uq_numero_estimacion_obra_tipo"),
         CheckConstraint("numero_estimacion > 0", name="chk_numero_estimacion_positivo"),
         CheckConstraint("version_subsanacion >= 1", name="chk_version_subsanacion_min"),
         CheckConstraint("periodo_fin >= periodo_inicio", name="chk_periodo_estimacion"),
@@ -548,7 +613,7 @@ class AvancesFisicos(SQLModel, table=True):
     obra: Optional[Obras] = Relationship(back_populates="avances_fisicos")
 
 
-# 29. Bitácora Electrónica de Obra Inmutable
+# 30. Bitácora Electrónica de Obra Inmutable
 class BitacoraNotas(SQLModel, table=True):
     __tablename__ = "bitacora_notas"
     __table_args__ = (
@@ -570,9 +635,27 @@ class BitacoraNotas(SQLModel, table=True):
     obra: Optional[Obras] = Relationship(back_populates="bitacora_notas")
     tipo_nota_cat: Optional[CatTipoNotaBitacora] = Relationship()
     evidencias: List["EvidenciaAdjunta"] = Relationship(back_populates="nota")
+    firmas: List["BitacoraNotasFirmas"] = Relationship(back_populates="nota")
 
 
-# 30. Evidencia Fotográfica Adjunta
+# 31. Multifirma Electrónica de Notas de Bitácora (3NF)
+class BitacoraNotasFirmas(SQLModel, table=True):
+    __tablename__ = "bitacora_notas_firmas"
+    __table_args__ = (
+        UniqueConstraint("id_nota", "id_usuario", name="uq_bitacora_nota_usuario_firma"),
+    )
+
+    id_firma: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
+    id_nota: int = Field(foreign_key="bitacora_notas.id_nota", index=True, ondelete="RESTRICT")
+    id_usuario: int = Field(foreign_key="usuarios.id_usuario", index=True, ondelete="RESTRICT")
+    fecha_firma: datetime = Field(default_factory=utc_now)
+    sello_digital: str = Field(max_length=255)
+
+    nota: Optional[BitacoraNotas] = Relationship(back_populates="firmas")
+    usuario: Optional[Usuarios] = Relationship(back_populates="firmas_bitacora")
+
+
+# 32. Evidencia Fotográfica Adjunta
 class EvidenciaAdjunta(SQLModel, table=True):
     __tablename__ = "evidencia_adjunta"
     __table_args__ = (
@@ -610,7 +693,7 @@ class ControlCalidadPruebas(SQLModel, table=True):
     estatus_dictamen: Optional[CatEstatus] = Relationship()
 
 
-# 32. Registro Inmutable de Auditoría
+# 35. Registro Inmutable de Auditoría
 class AuditoriaLogs(SQLModel, table=True):
     __tablename__ = "auditoria_logs"
 
@@ -621,3 +704,22 @@ class AuditoriaLogs(SQLModel, table=True):
     ip_origen: Optional[str] = Field(default=None, max_length=45)
     fecha_inicio: datetime = Field(default_factory=utc_now)
     fecha_cierre: datetime = Field(default_factory=utc_now)
+
+
+# 36. Repositorio de Documentos Previos al Inicio de Obra (3NF - Modo Flexible)
+class ObraDocumentosPrevios(SQLModel, table=True):
+    __tablename__ = "obra_documentos_previos"
+
+    id_doc_previo: int = Field(default=None, primary_key=True)  # type: ignore[assignment]
+    id_obra: int = Field(foreign_key="obras.id_obra", index=True, ondelete="RESTRICT")
+    id_tipo_doc: int = Field(foreign_key="cat_tipo_documento_previo.id_tipo_doc", index=True, ondelete="RESTRICT")
+    id_usuario_carga: int = Field(foreign_key="usuarios.id_usuario", ondelete="RESTRICT")
+    nombre_original: str = Field(max_length=255)
+    ruta_archivo: str = Field(max_length=255)
+    observaciones: Optional[str] = Field(default=None, sa_column=Column(Text))
+    fecha_carga: datetime = Field(default_factory=utc_now)
+    activo: bool = Field(default=True)
+
+    obra: Optional[Obras] = Relationship()
+    tipo_doc: Optional[CatTipoDocumentoPrevio] = Relationship()
+    usuario_carga: Optional[Usuarios] = Relationship()

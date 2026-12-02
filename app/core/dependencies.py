@@ -78,6 +78,7 @@ solo_residente = RequerirRoles(["RESIDENTE"])
 solo_supervisor = RequerirRoles(["SUPERVISOR"])
 solo_superintendente = RequerirRoles(["SUPERINTENDENTE"])
 roles_operativos_obra = RequerirRoles(["RESIDENTE", "SUPERVISOR", "SUPERINTENDENTE"])
+roles_contratos_polizas = RequerirRoles(["ADMINISTRADOR", "RESIDENTE"])
 
 
 def verificar_participacion_en_obra(

@@ -35,8 +35,23 @@ class BitacoraNotaCreate(SQLModel):
     cantidad_adicional_autorizada: Optional[Decimal] = Field(default=None, gt=0)
 
 
+class BitacoraNotaUpdate(SQLModel):
+    asunto: Optional[str] = Field(default=None, max_length=255)
+    descripcion: Optional[str] = None
+
+
 class BitacoraNotaFirmaInput(SQLModel):
-    firma_electronica: str = Field(min_length=6)
+    correo_confirmacion: str
+    password_confirmacion: str = Field(min_length=1)
+
+
+class BitacoraNotaFirmaPublic(SQLModel):
+    id_firma: int
+    id_usuario: int
+    nombre_usuario: Optional[str] = None
+    rol_usuario: Optional[str] = None
+    fecha_firma: datetime
+    sello_digital: str
 
 
 class BitacoraNotaPublic(SQLModel):
@@ -51,7 +66,9 @@ class BitacoraNotaPublic(SQLModel):
     fecha_registro: datetime
     firmada: bool
     sello_digital: Optional[str] = None
-    evidencias: List[EvidenciaAdjuntaPublic] = []
+    firmas: List[BitacoraNotaFirmaPublic] = Field(default_factory=list)
+    evidencias: List[EvidenciaAdjuntaPublic] = Field(default_factory=list)
+    advertencias_calidad: List[str] = Field(default_factory=list)
 
 
 # =====================================================================
@@ -127,7 +144,8 @@ class ReporteDiarioSupervisionUpdate(SQLModel):
 
 
 class ReporteDiarioFirmaInput(SQLModel):
-    firma_electronica_supervisor: str = Field(min_length=6)
+    correo_confirmacion: str
+    password_confirmacion: str = Field(min_length=1)
 
 
 class ReporteDiarioSupervisionPublic(SQLModel):
@@ -152,3 +170,4 @@ class ReporteDiarioSupervisionPublic(SQLModel):
     incidentes: List[ReporteIncidentePublic] = Field(default_factory=list)
     evidencias: List[EvidenciaAdjuntaPublic] = Field(default_factory=list)
     advertencia_calidad: Optional[str] = None
+    advertencias_calidad: List[str] = Field(default_factory=list)

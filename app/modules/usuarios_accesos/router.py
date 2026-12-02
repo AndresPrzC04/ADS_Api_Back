@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlmodel import Session, col, select
 from app.core.database import get_session
@@ -11,7 +11,6 @@ from app.core.dependencies import (
 )
 from app.core.security import create_access_token, verify_password
 from app.models_base import (
-    AuditoriaLogs,
     CatEstatus,
     CatTipoConcepto,
     CatTipoEnsayo,
@@ -19,7 +18,6 @@ from app.models_base import (
     CatTipoNotaBitacora,
     CatTipoPoliza,
     CatUnidadesMedida,
-    ObrasAsignaciones,
     RolUsuario,
     Usuarios,
 )
@@ -226,13 +224,7 @@ def listar_asignaciones_por_obra(
     current_user: Usuarios = Depends(get_current_user)
 ):
     verificar_participacion_en_obra(id_obra, session, current_user)
-    return list(
-        session.exec(
-            select(ObrasAsignaciones)
-            .where(ObrasAsignaciones.id_obra == id_obra)
-            .order_by(col(ObrasAsignaciones.id_asignacion).desc())
-        ).all()
-    )
+    return service.AsignacionObraService.listar_asignaciones_por_obra(session, id_obra)
 
 
 # --- 5. Catálogos Maestros Institucionales en 3NF (RF-ADM-05 y RN-ADM-05.1) ---
@@ -460,16 +452,11 @@ def listar_tipos_ensayo(session: Session = Depends(get_session)):
 # --- 6. Consulta de Auditoría (RNF-SEG-03) ---
 @router.get("/auditoria", response_model=List[models.AuditoriaLogPublic])
 def consultar_bitacora_auditoria(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     autorizado: Usuarios = Depends(solo_directivo_o_admin)
 ):
-    return list(
-        session.exec(
-            select(AuditoriaLogs)
-            .order_by(col(AuditoriaLogs.fecha_inicio).desc())
-            .offset(skip)
-            .limit(limit)
-        ).all()
+    return service.AuditoriaService.consultar_bitacora_auditoria(
+        session, skip=skip, limit=limit
     )

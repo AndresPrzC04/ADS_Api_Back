@@ -18,6 +18,7 @@ class UsuarioCreate(SQLModel):
     id_rol_usuario: int
     nombre_completo: str = Field(max_length=255)
     correo: EmailStr = Field(max_length=150)
+    rfc: Optional[str] = Field(default=None, min_length=12, max_length=13)
     password: str = Field(min_length=8)
     firma_electronica: Optional[str] = Field(default=None, min_length=6, max_length=255)
 
@@ -25,6 +26,7 @@ class UsuarioCreate(SQLModel):
 class UsuarioUpdate(SQLModel):
     nombre_completo: Optional[str] = Field(default=None, max_length=255)
     correo: Optional[EmailStr] = Field(default=None, max_length=150)
+    rfc: Optional[str] = Field(default=None, min_length=12, max_length=13)
     password: Optional[str] = Field(default=None, min_length=8)
     firma_electronica: Optional[str] = Field(default=None, min_length=6, max_length=255)
     id_rol_usuario: Optional[int] = None
@@ -35,6 +37,7 @@ class UsuarioPublic(SQLModel):
     id_rol_usuario: int
     nombre_completo: str
     correo: EmailStr
+    rfc: Optional[str] = Field(default=None, min_length=12, max_length=13)
     activo: bool
     rol: Optional[RolUsuarioPublic] = None
 
@@ -89,6 +92,9 @@ class ObraAsignacionPublic(SQLModel):
     id_usuario: int
     fecha_inicio_asignacion: date
     fecha_fin_asignacion: Optional[date] = None
+    activa: bool
+    nombre_usuario: Optional[str] = None
+    rol_nombre: Optional[str] = None
 
 
 # ==========================================
@@ -178,6 +184,7 @@ class AuditoriaLogPublic(SQLModel):
     id_obra: Optional[int] = None
     id_usuario: int
     id_accion: int
+    accion_nombre: Optional[str] = None
     ip_origen: Optional[str] = None
     fecha_inicio: datetime
     fecha_cierre: datetime

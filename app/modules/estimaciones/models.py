@@ -9,7 +9,8 @@ from sqlmodel import Field, SQLModel
 # =====================================================================
 class DictamenRevisionInput(SQLModel):
     estatus_dictamen: Literal["APROBADA", "RECHAZADA"]
-    firma_electronica_supervisor: str = Field(min_length=6)
+    correo_confirmacion: str
+    password_confirmacion: str = Field(min_length=1)
     monto_autorizado_neto: Optional[Decimal] = Field(default=None, ge=0)
     observaciones_rechazo: Optional[str] = None
 
@@ -27,6 +28,7 @@ class RevisionEstimacionPublic(SQLModel):
     monto_autorizado_neto: Decimal
     sello_firma_supervisor: Optional[str] = None
     advertencia_calidad: Optional[str] = None
+    advertencias_calidad: List[str] = Field(default_factory=list)
 
 
 class AlertaPlazoRevisionPublic(SQLModel):
@@ -46,7 +48,8 @@ class AlertaPlazoRevisionPublic(SQLModel):
 # 2. ESQUEMAS DE FACTURACIÓN CFDI Y PAGO LIQUIDADO (RF-SUPT-06, RF-RES-03)
 # =====================================================================
 class AutorizacionPagoInput(SQLModel):
-    firma_electronica_residente: str = Field(min_length=6)
+    correo_confirmacion: str
+    password_confirmacion: str = Field(min_length=1)
 
 
 class FacturacionEstimacionCreate(SQLModel):
@@ -104,7 +107,7 @@ class EstimacionCreate(SQLModel):
     periodo_inicio: date
     periodo_fin: date
     monto_bruto: Optional[Decimal] = Field(default=None, gt=0)
-    monto_amortizacion: Decimal = Field(default=Decimal("0.00"), ge=0)
+    monto_amortizacion: Optional[Decimal] = Field(default=None, ge=0)
     retencion_atraso: Decimal = Field(default=Decimal("0.00"), ge=0)
     detalles: List[EstimacionDetalleCreate] = Field(default_factory=list)
 
@@ -136,6 +139,9 @@ class EstimacionPublic(SQLModel):
     retencion_atraso: Decimal = Decimal("0.00")
     retencion_sfp: Decimal = Decimal("0.00")
     monto_neto: Decimal
+    ultimo_motivo_rechazo: Optional[str] = None
+    fecha_ultima_modificacion: Optional[datetime] = None
+    advertencias_calidad: List[str] = Field(default_factory=list)
 
 
 class EstimacionPublicDetalle(EstimacionPublic):
@@ -159,14 +165,33 @@ class EstimacionCaratulaDetallePublic(SQLModel):
 
 
 class EstimacionCaratulaPublic(SQLModel):
+    # Datos de la obra
+    nombre_obra: str
+    lugar_obra: Optional[str] = None
     # Datos del contrato y contratista
     numero_contrato: Optional[str] = None
+    fecha_contrato: Optional[date] = None
+    numero_adendum: Optional[str] = None
+    fecha_adendum: Optional[date] = None
     razon_social_contratista: Optional[str] = None
     rfc_contratista: Optional[str] = None
+    registro_iva: Optional[str] = None
+    registro_cmic: Optional[str] = None
+    registro_padron: Optional[str] = None
+    # Fianzas
+    numero_fianza_cumplimiento: Optional[str] = None
+    fecha_emision_fianza_cumplimiento: Optional[date] = None
     numero_fianza_anticipo: Optional[str] = None
+    fecha_emision_fianza_anticipo: Optional[date] = None
+    # Montos contractuales y bloque de anticipo del ejercicio fiscal
     monto_contrato: Decimal
     monto_anticipo: Decimal
+    ejercicio_fiscal: int
+    monto_anticipo_ejercicio: Decimal
+    porcentaje_amortizacion_default: Decimal
     # Totales de la estimación
+    periodo_inicio: date
+    periodo_fin: date
     fecha_presentacion: date
     numero_estimacion: int
     tipo_estimacion: str

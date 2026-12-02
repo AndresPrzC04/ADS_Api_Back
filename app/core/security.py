@@ -1,4 +1,3 @@
-import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
@@ -6,6 +5,8 @@ import bcrypt
 import jwt
 from dotenv import load_dotenv
 from fastapi import HTTPException, status
+from app.core.sat_client import solicitar_firma_externa
+from app.models_base import Usuarios
 
 load_dotenv()
 
@@ -15,15 +16,29 @@ if not SECRET_KEY:
         "La variable de entorno SECRET_KEY no está configurada. Defínela en el archivo .env."
     )
 ALGORITHM = "HS256"
-# RNF-SEG-05: Invalida la sesión tras 20 minutos de inactividad
-ACCESS_TOKEN_EXPIRE_MINUTES = 20
+
+
+def _leer_entero_env(nombre: str, default: int) -> int:
+    raw = os.getenv(nombre, "").strip()
+    if not raw:
+        return default
+    try:
+        valor = int(raw)
+        return valor if valor > 0 else default
+    except ValueError:
+        return default
+
+
+# RNF-SEG-05: Invalida la sesión tras 20 minutos de inactividad (configurable en .env)
+ACCESS_TOKEN_EXPIRE_MINUTES = _leer_entero_env("ACCESS_TOKEN_EXPIRE_MINUTES", 20)
+JWT_REFRESH_THRESHOLD_MINUTES = _leer_entero_env("JWT_REFRESH_THRESHOLD_MINUTES", 10)
 
 EXTENSIONES_PROHIBIDAS = {".exe", ".js", ".bat", ".cmd", ".sh", ".ps1", ".php", ".py", ".dll", ".msi"}
 
 
 def get_password_hash(plain_text: str) -> str:
-    """Encripta contraseñas o firmas electrónicas usando bcrypt (RNF-SEG-01)."""
-    salt = bcrypt.gensalt()
+    """Encripta contraseñas o firmas electrónicas usando bcrypt con factor de costo 12 (RNF-SEG-01)."""
+    salt = bcrypt.gensalt(rounds=12)
     return bcrypt.hashpw(plain_text.encode("utf-8"), salt).decode("utf-8")
 
 
@@ -34,30 +49,44 @@ def verify_password(plain_text: str, hashed_text: str) -> bool:
     return bcrypt.checkpw(plain_text.encode("utf-8"), hashed_text.encode("utf-8"))
 
 
-def validar_firma_electronica_y_generar_sello(
-    firma_plana: str,
-    firma_hash_usuario: Optional[str],
-    id_usuario: int,
-    referencia: str
+def revalidar_credenciales_y_firmar_sat(
+    correo_confirmacion: str,
+    password_confirmacion: str,
+    usuario: Usuarios,
+    entidad: str,
+    id_referencia: int,
+    cadena_original: str,
 ) -> str:
     """
-    RNF-SEG-01 y RNF-SEG-04: Verifica la firma electrónica del usuario contra su hash en BD
-    y genera un sello digital inmutable SHA-256 para estampar en bitácora o estimaciones.
+    RNF-SEG-04: Revalida correo y contraseña del usuario autenticado, verifica que posea un
+    RFC válido (12-13 caracteres) y solicita el sello digital SHA-256 al microservicio sat_mock_api.
     """
-    if not firma_hash_usuario:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Su usuario no tiene configurada una firma electrónica activa."
-        )
-    if not verify_password(firma_plana, firma_hash_usuario):
+    if (
+        not correo_confirmacion
+        or correo_confirmacion.strip().lower() != usuario.correo.strip().lower()
+        or not verify_password(password_confirmacion, usuario.password_hash)
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="La firma electrónica proporcionada es inválida."
+            detail="RNF-SEG-04: Credenciales de confirmación inválidas para firmar electrónicamente.",
         )
-    marca_tiempo = datetime.now(timezone.utc).isoformat()
-    cadena_original = f"USR:{id_usuario}|REF:{referencia}|TS:{marca_tiempo}"
-    digest = hashlib.sha256(cadena_original.encode("utf-8")).hexdigest().upper()
-    return f"SELLO-SHA256-{digest[:40]}"
+
+    rfc_usuario = (usuario.rfc or "").strip().upper()
+    if not rfc_usuario or len(rfc_usuario) < 12 or len(rfc_usuario) > 13:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "RNF-SEG-04: El usuario no cuenta con un RFC válido (12 a 13 caracteres) "
+                "para solicitar la firma electrónica ante el SAT."
+            ),
+        )
+
+    return solicitar_firma_externa(
+        rfc=rfc_usuario,
+        cadena_original=cadena_original,
+        entidad=entidad,
+        id_referencia=id_referencia,
+    )
 
 
 def validar_formato_y_tamano_archivo(
@@ -101,8 +130,9 @@ def validar_formato_y_tamano_archivo(
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
+    expire_minutes = _leer_entero_env("ACCESS_TOKEN_EXPIRE_MINUTES", ACCESS_TOKEN_EXPIRE_MINUTES)
     expire = datetime.now(timezone.utc) + (
-        expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        expires_delta or timedelta(minutes=expire_minutes)
     )
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
@@ -123,3 +153,28 @@ def decode_access_token(token: str) -> dict:
             detail="Token de autenticación inválido.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+def refrescar_token_si_corresponde(token: str) -> Optional[str]:
+    """
+    Renovación ligera en memoria (sin consultas a BD):
+    si el JWT Bearer es válido y le quedan menos de JWT_REFRESH_THRESHOLD_MINUTES para expirar,
+    emite un nuevo token con el tiempo completo configurado en ACCESS_TOKEN_EXPIRE_MINUTES.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.InvalidTokenError:
+        return None
+
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)):
+        return None
+
+    umbral_min = _leer_entero_env("JWT_REFRESH_THRESHOLD_MINUTES", JWT_REFRESH_THRESHOLD_MINUTES)
+    restante_seg = float(exp) - datetime.now(timezone.utc).timestamp()
+    if 0 < restante_seg < (umbral_min * 60):
+        claims = {k: v for k, v in payload.items() if k not in {"exp", "iat", "nbf"}}
+        return create_access_token(claims)
+    return None

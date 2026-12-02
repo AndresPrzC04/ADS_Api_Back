@@ -1,5 +1,5 @@
 -- =============================================================================
--- SISTEMA ADMINISTRADOR DE OBRAS PÚBLICAS (PostgreSQL - 32 Tablas en 3NF Estricta)
+-- SISTEMA ADMINISTRADOR DE OBRAS PÚBLICAS (PostgreSQL - 34 Tablas en 3NF Estricta)
 -- 100% sincronizado con app/models_base.py
 -- =============================================================================
 
@@ -120,6 +120,18 @@ CREATE TABLE IF NOT EXISTS Cat_Tipo_Ensayo (
 );
 CREATE INDEX IF NOT EXISTS ix_cat_tipo_ensayo_clave ON Cat_Tipo_Ensayo (clave);
 
+-- 11b. Catálogo de Tipos de Documento Previo al Inicio de Obra (3NF)
+CREATE TABLE IF NOT EXISTS Cat_Tipo_Documento_Previo (
+    id_tipo_doc SERIAL PRIMARY KEY,
+    clave VARCHAR(60) NOT NULL UNIQUE,
+    nombre VARCHAR(150) NOT NULL,
+    bloque VARCHAR(40) NOT NULL,
+    obligatorio_recomendado BOOLEAN NOT NULL DEFAULT TRUE,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT chk_bloque_tipo_doc_previo CHECK (bloque IN ('PLANEACION', 'CONTRATACION', 'INICIO_OPERATIVO'))
+);
+CREATE INDEX IF NOT EXISTS ix_cat_tipo_documento_previo_clave ON Cat_Tipo_Documento_Previo (clave);
+
 -- 12. Catálogo de Tipos de Acción de Auditoría
 CREATE TABLE IF NOT EXISTS Tipo_Accion (
     id_accion SERIAL PRIMARY KEY,
@@ -135,6 +147,9 @@ CREATE TABLE IF NOT EXISTS Contratistas (
     id_contratista SERIAL PRIMARY KEY,
     rfc VARCHAR(13) NOT NULL UNIQUE,
     razon_social VARCHAR(255) NOT NULL,
+    registro_iva VARCHAR(100),
+    registro_cmic VARCHAR(100),
+    registro_padron VARCHAR(100),
     activo BOOLEAN NOT NULL DEFAULT TRUE
 );
 CREATE INDEX IF NOT EXISTS ix_contratistas_rfc ON Contratistas (rfc);
@@ -152,7 +167,7 @@ CREATE INDEX IF NOT EXISTS ix_cat_correos_autorizados_id_contratista ON Cat_Corr
 CREATE INDEX IF NOT EXISTS ix_cat_correos_autorizados_valor ON Cat_Correos_Autorizados (valor);
 
 -- =============================================================================
--- BLOQUE 2: TABLAS OPERATIVAS NORMALIZADAS EN 3NF ESTRICTA (18 Tablas)
+-- BLOQUE 2: TABLAS OPERATIVAS NORMALIZADAS EN 3NF ESTRICTA (20 Tablas)
 -- =============================================================================
 
 -- 15. Usuarios
@@ -161,17 +176,21 @@ CREATE TABLE IF NOT EXISTS Usuarios (
     id_rol_usuario INTEGER NOT NULL REFERENCES Rol_Usuario (id_rol_usuario),
     nombre_completo VARCHAR(255) NOT NULL,
     correo VARCHAR(150) NOT NULL UNIQUE,
+    rfc VARCHAR(13) UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     firma_electronica VARCHAR(255),
-    activo BOOLEAN NOT NULL DEFAULT TRUE
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT chk_usuario_rfc_longitud CHECK (rfc IS NULL OR char_length(rfc) BETWEEN 12 AND 13)
 );
 CREATE INDEX IF NOT EXISTS ix_usuarios_correo ON Usuarios (correo);
+CREATE INDEX IF NOT EXISTS ix_usuarios_rfc ON Usuarios (rfc);
 
 -- 16. Obras Públicas
 CREATE TABLE IF NOT EXISTS Obras (
     id_obra SERIAL PRIMARY KEY,
     id_estatus INTEGER NOT NULL REFERENCES Cat_Estatus (id_estatus),
     nombre_obra VARCHAR(255) NOT NULL,
+    lugar_obra VARCHAR(255),
     presupuesto_total NUMERIC(15, 2) NOT NULL,
     fecha_inicio DATE NOT NULL,
     fecha_fin DATE NOT NULL,
@@ -198,6 +217,9 @@ CREATE TABLE IF NOT EXISTS Contratos (
     id_contratista INTEGER NOT NULL REFERENCES Contratistas (id_contratista),
     id_estatus INTEGER NOT NULL REFERENCES Cat_Estatus (id_estatus),
     numero_contrato VARCHAR(100) NOT NULL UNIQUE,
+    fecha_contrato DATE,
+    numero_adendum VARCHAR(100),
+    fecha_adendum DATE,
     monto_contrato NUMERIC(15, 2) NOT NULL,
     monto_anticipo NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     archivo_contrato VARCHAR(255),
@@ -207,19 +229,34 @@ CREATE TABLE IF NOT EXISTS Contratos (
 CREATE INDEX IF NOT EXISTS ix_contratos_id_obra ON Contratos (id_obra);
 CREATE INDEX IF NOT EXISTS ix_contratos_numero_contrato ON Contratos (numero_contrato);
 
--- 19. Pólizas de Fianza
+-- 19. Anticipos Contractuales por Ejercicio Fiscal (3NF)
+CREATE TABLE IF NOT EXISTS Contrato_Anticipos (
+    id_anticipo SERIAL PRIMARY KEY,
+    id_contrato INTEGER NOT NULL REFERENCES Contratos (id_contrato),
+    ejercicio_fiscal INTEGER NOT NULL,
+    monto_anticipo NUMERIC(15, 2) NOT NULL,
+    porcentaje_amortizacion_default NUMERIC(5, 4) NOT NULL DEFAULT 0.1000,
+    CONSTRAINT uq_anticipo_contrato_anio UNIQUE (id_contrato, ejercicio_fiscal),
+    CONSTRAINT chk_ejercicio_fiscal_min CHECK (ejercicio_fiscal >= 2000),
+    CONSTRAINT chk_contrato_anticipo_positivo CHECK (monto_anticipo > 0),
+    CONSTRAINT chk_pct_amort_default_rango CHECK (porcentaje_amortizacion_default >= 0 AND porcentaje_amortizacion_default <= 1)
+);
+CREATE INDEX IF NOT EXISTS ix_contrato_anticipos_id_contrato ON Contrato_Anticipos (id_contrato);
+
+-- 20. Pólizas de Fianza
 CREATE TABLE IF NOT EXISTS Polizas (
     id_poliza SERIAL PRIMARY KEY,
     id_contrato INTEGER NOT NULL REFERENCES Contratos (id_contrato),
     id_tipo_poliza INTEGER NOT NULL REFERENCES Cat_Tipo_Poliza (id_tipo_poliza),
     numero_poliza VARCHAR(100) NOT NULL UNIQUE,
+    fecha_emision DATE,
     fecha_vencimiento DATE NOT NULL,
     archivo_poliza VARCHAR(255) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_polizas_id_contrato ON Polizas (id_contrato);
 CREATE INDEX IF NOT EXISTS ix_polizas_numero_poliza ON Polizas (numero_poliza);
 
--- 20. Conceptos Asignados por Obra (3NF: Tabla asociativa Obras <-> Cat_Conceptos_Maestro)
+-- 21. Conceptos Asignados por Obra (3NF: Tabla asociativa Obras <-> Cat_Conceptos_Maestro)
 CREATE TABLE IF NOT EXISTS Obra_Conceptos (
     id_obra_concepto SERIAL PRIMARY KEY,
     id_obra INTEGER NOT NULL REFERENCES Obras (id_obra),
@@ -228,12 +265,15 @@ CREATE TABLE IF NOT EXISTS Obra_Conceptos (
     cantidad_presupuestada NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     cantidad_adicional_autorizada NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     precio_unitario NUMERIC(15, 2) NOT NULL,
+    fecha_inicio_programada DATE,
+    fecha_fin_programada DATE,
     dictamen_apu_url VARCHAR(255),
     autorizado_por_residente BOOLEAN NOT NULL DEFAULT TRUE,
     CONSTRAINT uq_concepto_maestro_por_obra UNIQUE (id_obra, id_concepto_maestro),
     CONSTRAINT chk_cant_presupuestada CHECK (cantidad_presupuestada >= 0),
     CONSTRAINT chk_cant_adicional CHECK (cantidad_adicional_autorizada >= 0),
-    CONSTRAINT chk_precio_unitario_positivo CHECK (precio_unitario > 0)
+    CONSTRAINT chk_precio_unitario_positivo CHECK (precio_unitario > 0),
+    CONSTRAINT chk_fechas_programadas_concepto CHECK (fecha_inicio_programada IS NULL OR fecha_fin_programada IS NULL OR fecha_fin_programada >= fecha_inicio_programada)
 );
 CREATE INDEX IF NOT EXISTS ix_obra_conceptos_id_obra ON Obra_Conceptos (id_obra);
 CREATE INDEX IF NOT EXISTS ix_obra_conceptos_id_concepto_maestro ON Obra_Conceptos (id_concepto_maestro);
@@ -256,7 +296,7 @@ CREATE TABLE IF NOT EXISTS Estimaciones (
     retencion_atraso NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     retencion_sfp NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     monto_neto NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
-    CONSTRAINT uq_numero_estimacion_obra UNIQUE (id_obra, numero_estimacion),
+    CONSTRAINT uq_numero_estimacion_obra_tipo UNIQUE (id_obra, id_tipo_estimacion, numero_estimacion),
     CONSTRAINT chk_numero_estimacion_positivo CHECK (numero_estimacion > 0),
     CONSTRAINT chk_version_subsanacion_min CHECK (version_subsanacion >= 1),
     CONSTRAINT chk_periodo_estimacion CHECK (periodo_fin >= periodo_inicio),
@@ -374,7 +414,7 @@ CREATE TABLE IF NOT EXISTS Avances_Fisicos (
 CREATE INDEX IF NOT EXISTS ix_avances_fisicos_id_obra ON Avances_Fisicos (id_obra);
 CREATE INDEX IF NOT EXISTS ix_avances_fisicos_id_reporte ON Avances_Fisicos (id_reporte);
 
--- 29. Bitácora Electrónica de Obra Inmutable
+-- 30. Bitácora Electrónica de Obra Inmutable
 CREATE TABLE IF NOT EXISTS Bitacora_Notas (
     id_nota SERIAL PRIMARY KEY,
     id_obra INTEGER NOT NULL REFERENCES Obras (id_obra),
@@ -391,7 +431,19 @@ CREATE TABLE IF NOT EXISTS Bitacora_Notas (
 );
 CREATE INDEX IF NOT EXISTS ix_bitacora_notas_id_obra ON Bitacora_Notas (id_obra);
 
--- 30. Evidencia Fotográfica Adjunta
+-- 31. Multifirma Electrónica de Notas de Bitácora (3NF)
+CREATE TABLE IF NOT EXISTS Bitacora_Notas_Firmas (
+    id_firma SERIAL PRIMARY KEY,
+    id_nota INTEGER NOT NULL REFERENCES Bitacora_Notas (id_nota) ON DELETE RESTRICT,
+    id_usuario INTEGER NOT NULL REFERENCES Usuarios (id_usuario) ON DELETE RESTRICT,
+    fecha_firma TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sello_digital VARCHAR(255) NOT NULL,
+    CONSTRAINT uq_bitacora_nota_usuario_firma UNIQUE (id_nota, id_usuario)
+);
+CREATE INDEX IF NOT EXISTS ix_bitacora_notas_firmas_id_nota ON Bitacora_Notas_Firmas (id_nota);
+CREATE INDEX IF NOT EXISTS ix_bitacora_notas_firmas_id_usuario ON Bitacora_Notas_Firmas (id_usuario);
+
+-- 32. Evidencia Fotográfica Adjunta
 CREATE TABLE IF NOT EXISTS Evidencia_Adjunta (
     id_evidencia SERIAL PRIMARY KEY,
     id_nota INTEGER REFERENCES Bitacora_Notas (id_nota),
@@ -404,7 +456,7 @@ CREATE TABLE IF NOT EXISTS Evidencia_Adjunta (
 CREATE INDEX IF NOT EXISTS ix_evidencia_adjunta_id_nota ON Evidencia_Adjunta (id_nota);
 CREATE INDEX IF NOT EXISTS ix_evidencia_adjunta_id_reporte ON Evidencia_Adjunta (id_reporte);
 
--- 31. Control de Calidad y Pruebas de Laboratorio
+-- 33. Control de Calidad y Pruebas de Laboratorio
 CREATE TABLE IF NOT EXISTS Control_Calidad_Pruebas (
     id_prueba SERIAL PRIMARY KEY,
     id_obra_concepto INTEGER NOT NULL REFERENCES Obra_Conceptos (id_obra_concepto),
@@ -416,7 +468,7 @@ CREATE TABLE IF NOT EXISTS Control_Calidad_Pruebas (
 );
 CREATE INDEX IF NOT EXISTS ix_control_calidad_pruebas_id_obra_concepto ON Control_Calidad_Pruebas (id_obra_concepto);
 
--- 32. Registro Inmutable de Auditoría
+-- 35. Registro Inmutable de Auditoría
 CREATE TABLE IF NOT EXISTS Auditoria_Logs (
     id_log SERIAL PRIMARY KEY,
     id_obra INTEGER REFERENCES Obras (id_obra),
@@ -426,3 +478,18 @@ CREATE TABLE IF NOT EXISTS Auditoria_Logs (
     fecha_inicio TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fecha_cierre TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 36. Repositorio de Documentos Previos al Inicio de Obra (3NF)
+CREATE TABLE IF NOT EXISTS Obra_Documentos_Previos (
+    id_doc_previo SERIAL PRIMARY KEY,
+    id_obra INTEGER NOT NULL REFERENCES Obras (id_obra) ON DELETE RESTRICT,
+    id_tipo_doc INTEGER NOT NULL REFERENCES Cat_Tipo_Documento_Previo (id_tipo_doc) ON DELETE RESTRICT,
+    id_usuario_carga INTEGER NOT NULL REFERENCES Usuarios (id_usuario) ON DELETE RESTRICT,
+    nombre_original VARCHAR(255) NOT NULL,
+    ruta_archivo VARCHAR(255) NOT NULL,
+    observaciones TEXT,
+    fecha_carga TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    activo BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX IF NOT EXISTS ix_obra_documentos_previos_id_obra ON Obra_Documentos_Previos (id_obra);
+CREATE INDEX IF NOT EXISTS ix_obra_documentos_previos_id_tipo_doc ON Obra_Documentos_Previos (id_tipo_doc);

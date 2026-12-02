@@ -1,15 +1,17 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import List
+from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlmodel import Session, col, func, select
 from app.core.security import (
-    validar_firma_electronica_y_generar_sello,
+    revalidar_credenciales_y_firmar_sat,
     validar_formato_y_tamano_archivo,
 )
 from app.models_base import (
     AvancesFisicos,
     BitacoraNotas,
+    BitacoraNotasFirmas,
+    CatConceptosMaestro,
     CatEstatus,
     CatTipoEnsayo,
     CatTipoNotaBitacora,
@@ -20,6 +22,7 @@ from app.models_base import (
     Obras,
     ReporteDiarioSupervision,
     ReporteIncidentes,
+    RolUsuario,
     Usuarios,
 )
 from app.modules.obras_contratos.service import DirectivoFiniquitoService
@@ -56,22 +59,49 @@ TIPOS_PERMITIDOS_POR_ROL = {
 class BitacoraService:
     @staticmethod
     def _verificar_bitacora_no_cerrada(session: Session, id_obra: int) -> None:
-        tipo_cierre = session.exec(
-            select(CatTipoNotaBitacora).where(CatTipoNotaBitacora.clave == "CIERRE")
-        ).first()
-        if tipo_cierre:
-            cierre_firmado = session.exec(
-                select(BitacoraNotas).where(
-                    BitacoraNotas.id_obra == id_obra,
-                    BitacoraNotas.id_tipo_nota == tipo_cierre.id_tipo_nota,
-                    col(BitacoraNotas.firmada).is_(True)
-                )
-            ).first()
-            if cierre_firmado:
+        obra = session.get(Obras, id_obra)
+        if obra:
+            est_obra = session.get(CatEstatus, obra.id_estatus)
+            if est_obra and est_obra.clave in {"FINIQUITADA", "CERRADA"}:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="La bitácora del contrato se encuentra cerrada y congelada"
                 )
+
+        tipo_cierre = session.exec(
+            select(CatTipoNotaBitacora).where(CatTipoNotaBitacora.clave == "CIERRE")
+        ).first()
+        if tipo_cierre:
+            notas_cierre = list(
+                session.exec(
+                    select(BitacoraNotas).where(
+                        BitacoraNotas.id_obra == id_obra,
+                        BitacoraNotas.id_tipo_nota == tipo_cierre.id_tipo_nota,
+                        col(BitacoraNotas.firmada).is_(True),
+                    )
+                ).all()
+            )
+            for nota_c in notas_cierre:
+                firmas_c = list(
+                    session.exec(
+                        select(BitacoraNotasFirmas).where(
+                            BitacoraNotasFirmas.id_nota == nota_c.id_nota
+                        )
+                    ).all()
+                )
+                if not firmas_c:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="La bitácora del contrato se encuentra cerrada y congelada"
+                    )
+                for fc in firmas_c:
+                    usr_f = session.get(Usuarios, fc.id_usuario)
+                    rol_f = session.get(RolUsuario, usr_f.id_rol_usuario) if usr_f else None
+                    if rol_f and rol_f.nombre.upper() == "RESIDENTE":
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="La bitácora del contrato se encuentra cerrada y congelada"
+                        )
 
     @staticmethod
     def _enriquecer_nota(session: Session, nota: BitacoraNotas) -> models.BitacoraNotaPublic:
@@ -79,6 +109,15 @@ class BitacoraService:
         evidencias = list(
             session.exec(
                 select(EvidenciaAdjunta).where(EvidenciaAdjunta.id_nota == nota.id_nota)
+            ).all()
+        )
+        firmas = list(
+            session.exec(
+                select(BitacoraNotasFirmas, Usuarios, RolUsuario)
+                .outerjoin(Usuarios, col(Usuarios.id_usuario) == col(BitacoraNotasFirmas.id_usuario))
+                .outerjoin(RolUsuario, col(RolUsuario.id_rol_usuario) == col(Usuarios.id_rol_usuario))
+                .where(BitacoraNotasFirmas.id_nota == nota.id_nota)
+                .order_by(col(BitacoraNotasFirmas.id_firma).asc())
             ).all()
         )
         return models.BitacoraNotaPublic(
@@ -93,7 +132,21 @@ class BitacoraService:
             fecha_registro=nota.fecha_registro,
             firmada=nota.firmada,
             sello_digital=nota.sello_digital,
-            evidencias=[models.EvidenciaAdjuntaPublic(**e.model_dump()) for e in evidencias]
+            firmas=[
+                models.BitacoraNotaFirmaPublic(
+                    id_firma=f.id_firma,
+                    id_usuario=f.id_usuario,
+                    nombre_usuario=usr.nombre_completo if usr else None,
+                    rol_usuario=rol.nombre if rol else None,
+                    fecha_firma=f.fecha_firma,
+                    sello_digital=f.sello_digital,
+                )
+                for f, usr, rol in firmas
+            ],
+            evidencias=[models.EvidenciaAdjuntaPublic(**e.model_dump()) for e in evidencias],
+            advertencias_calidad=SupervisionCalidadService.obtener_advertencias_calidad(
+                session, nota.id_obra
+            ),
         )
 
     @staticmethod
@@ -211,6 +264,67 @@ class BitacoraService:
         return BitacoraService._enriquecer_nota(session, nueva_nota)
 
     @staticmethod
+    def editar_nota(
+        session: Session,
+        id_nota: int,
+        nota_in: models.BitacoraNotaUpdate,
+        usuario: Usuarios,
+        ip_origen: str,
+    ) -> models.BitacoraNotaPublic:
+        """
+        RF-BIT-01 / RNF-SEG-02: Permite editar asunto y descripción únicamente al autor
+        mientras la nota tenga 0 firmas en Bitacora_Notas_Firmas y la bitácora no esté cerrada.
+        """
+        nota = session.get(BitacoraNotas, id_nota)
+        if not nota:
+            raise HTTPException(status_code=404, detail="Nota de bitácora no encontrada.")
+
+        BitacoraService._verificar_bitacora_no_cerrada(session, nota.id_obra)
+
+        if nota.id_usuario != usuario.id_usuario:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo el autor de la nota puede modificarla antes de recibir firmas."
+            )
+
+        total_firmas = session.exec(
+            select(func.count(col(BitacoraNotasFirmas.id_firma))).where(
+                BitacoraNotasFirmas.id_nota == nota.id_nota
+            )
+        ).one()
+        if total_firmas > 0 or nota.firmada:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="RNF-SEG-02: La nota ya cuenta con firma electrónica registrada y es inmutable."
+            )
+
+        if nota_in.asunto is not None:
+            asunto_limpio = nota_in.asunto.strip()
+            if not asunto_limpio:
+                raise HTTPException(status_code=400, detail="El asunto de la nota no puede estar vacío.")
+            nota.asunto = asunto_limpio
+        if nota_in.descripcion is not None:
+            desc_limpia = nota_in.descripcion.strip()
+            if not desc_limpia:
+                raise HTTPException(status_code=400, detail="La descripción de la nota no puede estar vacía.")
+            nota.descripcion = desc_limpia
+
+        session.add(nota)
+        session.commit()
+        session.refresh(nota)
+
+        AuditoriaService.registrar_evento(
+            session=session,
+            id_usuario=usuario.id_usuario,
+            id_obra=nota.id_obra,
+            tipo_accion="MODIFICACION",
+            accion_ejecutada=f"EDICION_NOTA_BITACORA_{nota.id_nota}",
+            descripcion=f"Edición previa a firma de nota #{nota.consecutivo_nota}",
+            ip_origen=ip_origen,
+        )
+        return BitacoraService._enriquecer_nota(session, nota)
+
+    @staticmethod
     def firmar_nota(
         session: Session,
         id_nota: int,
@@ -218,106 +332,153 @@ class BitacoraService:
         usuario: Usuarios,
         ip_origen: str
     ) -> models.BitacoraNotaPublic:
+        """
+        RF-BIT-02 / RNF-SEG-04: Multifirma electrónica en Bitacora_Notas_Firmas para los 3 perfiles
+        operativos asignados a la obra (RESIDENTE, SUPERVISOR, SUPERINTENDENTE), máx. 1 firma por usuario.
+        """
         nota = session.get(BitacoraNotas, id_nota)
         if not nota:
             raise HTTPException(status_code=404, detail="Nota de bitácora no encontrada.")
 
         BitacoraService._verificar_bitacora_no_cerrada(session, nota.id_obra)
 
-        if nota.firmada:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="RNF-SEG-02 / RN-SUPT-05.3: Esta nota ya fue firmada electrónicamente y es inmutable."
-            )
-
-        if nota.id_usuario != usuario.id_usuario:
+        rol_obj = session.get(RolUsuario, usuario.id_rol_usuario)
+        rol_nombre = rol_obj.nombre.upper() if rol_obj else ""
+        if rol_nombre not in {"RESIDENTE", "SUPERVISOR", "SUPERINTENDENTE"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Solo el autor que registró la nota puede estampar su firma electrónica en ella."
+                detail="Solo perfiles operativos asignados (RESIDENTE, SUPERVISOR, SUPERINTENDENTE) pueden firmar notas.",
+            )
+
+        firma_previa_usuario = session.exec(
+            select(BitacoraNotasFirmas).where(
+                BitacoraNotasFirmas.id_nota == nota.id_nota,
+                BitacoraNotasFirmas.id_usuario == usuario.id_usuario,
+            )
+        ).first()
+        if firma_previa_usuario:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="RF-BIT-02: Este usuario ya estampó su firma electrónica en esta nota de bitácora.",
             )
 
         tipo_cat = session.get(CatTipoNotaBitacora, nota.id_tipo_nota)
         clave_tipo = tipo_cat.clave if tipo_cat else ""
 
-        if tipo_cat and tipo_cat.min_imagenes > 0:
-            total_fotos = session.exec(
-                select(func.count(col(EvidenciaAdjunta.id_evidencia))).where(
-                    EvidenciaAdjunta.id_nota == nota.id_nota
-                )
-            ).one()
-            if total_fotos < tipo_cat.min_imagenes:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"RN-SUPT-05.2: La nota de '{clave_tipo}' requiere mínimo {tipo_cat.min_imagenes} "
-                        f"fotografías válidas adjuntas antes de poder firmarse (actuales: {total_fotos})."
-                    )
-                )
-
-        sello = validar_firma_electronica_y_generar_sello(
-            firma_plana=firma_in.firma_electronica,
-            firma_hash_usuario=usuario.firma_electronica,
-            id_usuario=usuario.id_usuario,
-            referencia=f"BITACORA-OBRA:{nota.id_obra}-NOTA:{nota.consecutivo_nota}"
+        firmas_existentes = list(
+            session.exec(
+                select(BitacoraNotasFirmas).where(BitacoraNotasFirmas.id_nota == nota.id_nota)
+            ).all()
         )
 
-        nota.firmada = True
-        nota.sello_digital = sello
-        session.add(nota)
+        # Validación de mínimo de fotografías en la primera firma:
+        # - AVISO_TERMINACION: mínimo 6 fotos
+        # - Notas técnicas/operativas: mínimo 5 fotos
+        # - Notas administrativas de control (APERTURA, SUSPENSION_TEMPORAL, REANUDACION, CIERRE): exentas (0)
+        if len(firmas_existentes) == 0:
+            tipos_exentos_fotos = {"APERTURA", "SUSPENSION_TEMPORAL", "REANUDACION", "CIERRE"}
+            tipos_operativos_5 = {
+                "SOLICITUD",
+                "INCIDENTE_OPERATIVO",
+                "RESPUESTA",
+                "SEGUIMIENTO",
+                "INCIDENCIA_CAMPO",
+                "ACUERDO_JUNTA",
+                "DICTAMEN_CALIDAD",
+                "ORDEN_TRABAJO",
+                "AUTORIZACION_ADICIONALES",
+            }
+            if clave_tipo == "AVISO_TERMINACION":
+                min_requeridas = max(6, tipo_cat.min_imagenes if tipo_cat else 0)
+            elif clave_tipo in tipos_exentos_fotos:
+                min_requeridas = 0
+            elif clave_tipo in tipos_operativos_5:
+                min_requeridas = max(5, tipo_cat.min_imagenes if tipo_cat else 0)
+            else:
+                min_requeridas = tipo_cat.min_imagenes if tipo_cat else 0
+
+            if min_requeridas > 0:
+                total_fotos = session.exec(
+                    select(func.count(col(EvidenciaAdjunta.id_evidencia))).where(
+                        EvidenciaAdjunta.id_nota == nota.id_nota
+                    )
+                ).one()
+                if total_fotos < min_requeridas:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"La nota de '{clave_tipo}' requiere mínimo {min_requeridas} "
+                            f"fotografías válidas adjuntas antes de estampar la primera firma (actuales: {total_fotos})."
+                        ),
+                    )
+
+        sello = revalidar_credenciales_y_firmar_sat(
+            correo_confirmacion=firma_in.correo_confirmacion,
+            password_confirmacion=firma_in.password_confirmacion,
+            usuario=usuario,
+            entidad="BITACORA_NOTA",
+            id_referencia=nota.id_nota,
+            cadena_original=(
+                f"BITACORA-OBRA:{nota.id_obra}-NOTA:{nota.consecutivo_nota}-"
+                f"TIPO:{clave_tipo}-USR:{usuario.id_usuario}"
+            ),
+        )
+        residente_ya_firmo = False
+        for fe in firmas_existentes:
+            usr_e = session.get(Usuarios, fe.id_usuario)
+            rol_e = session.get(RolUsuario, usr_e.id_rol_usuario) if usr_e else None
+            if rol_e and rol_e.nombre.upper() == "RESIDENTE":
+                residente_ya_firmo = True
+                break
+
+        nueva_firma = BitacoraNotasFirmas(
+            id_nota=nota.id_nota,
+            id_usuario=usuario.id_usuario,
+            sello_digital=sello,
+        )
+        session.add(nueva_firma)
+
+        if len(firmas_existentes) == 0:
+            nota.firmada = True
+            nota.sello_digital = sello
+            session.add(nota)
 
         obra = session.get(Obras, nota.id_obra)
 
-        # RN-RES-02.2 / RF-SYS-01: Suspensión y Reanudación sobre fecha_fin de Obras (sin Gantt)
-        if clave_tipo == "SUSPENSION_TEMPORAL" and obra:
-            est_susp = session.exec(
-                select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "SUSPENDIDA")
-            ).first()
-            if est_susp:
-                obra.id_estatus = est_susp.id_estatus
-                session.add(obra)
-
-        elif clave_tipo == "REANUDACION" and obra:
-            tipo_susp = session.exec(
-                select(CatTipoNotaBitacora).where(CatTipoNotaBitacora.clave == "SUSPENSION_TEMPORAL")
-            ).first()
-            ultima_susp = None
-            if tipo_susp:
-                ultima_susp = session.exec(
-                    select(BitacoraNotas)
-                    .where(
-                        BitacoraNotas.id_obra == obra.id_obra,
-                        BitacoraNotas.id_tipo_nota == tipo_susp.id_tipo_nota,
-                        col(BitacoraNotas.firmada).is_(True)
-                    )
-                    .order_by(col(BitacoraNotas.consecutivo_nota).desc())
+        # Efectos de estatus sobre obra/contrato: una sola vez al firmar el RESIDENTE
+        if rol_nombre == "RESIDENTE" and not residente_ya_firmo and obra:
+            if clave_tipo == "SUSPENSION_TEMPORAL":
+                est_susp = session.exec(
+                    select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "SUSPENDIDA")
                 ).first()
+                if est_susp:
+                    obra.id_estatus = est_susp.id_estatus
+                    session.add(obra)
 
-            fecha_susp = ultima_susp.fecha_registro.date() if ultima_susp else date.today()
-            fecha_rean = nota.fecha_registro.date()
-            delta_dias = max(1, (fecha_rean - fecha_susp).days)
+            elif clave_tipo == "REANUDACION":
+                # RF-SYS-01 / RN-RES-02.2: Transición únicamente a EN_EJECUCION sin recalendarizar obra.fecha_fin.
+                # Las fechas y motivos de suspensión/reanudación quedan asentados en Bitacora_Notas.
+                est_eje = session.exec(
+                    select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "EN_EJECUCION")
+                ).first()
+                if est_eje:
+                    obra.id_estatus = est_eje.id_estatus
+                    session.add(obra)
 
-            obra.fecha_fin = obra.fecha_fin + timedelta(days=delta_dias)
-            est_eje = session.exec(
-                select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "EN_EJECUCION")
-            ).first()
-            if est_eje:
-                obra.id_estatus = est_eje.id_estatus
-            session.add(obra)
-
-        elif clave_tipo == "CIERRE" and obra:
-            est_cerrada = session.exec(
-                select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "FINIQUITADA")
-            ).first()
-            if est_cerrada:
-                obra.id_estatus = est_cerrada.id_estatus
-                session.add(obra)
-            contrato = session.exec(select(Contratos).where(Contratos.id_obra == obra.id_obra)).first()
-            est_cont_fin = session.exec(
-                select(CatEstatus).where(CatEstatus.ambito == "CONTRATO", CatEstatus.clave == "FINIQUITADO")
-            ).first()
-            if contrato and est_cont_fin:
-                contrato.id_estatus = est_cont_fin.id_estatus
-                session.add(contrato)
+            elif clave_tipo == "CIERRE":
+                est_cerrada = session.exec(
+                    select(CatEstatus).where(CatEstatus.ambito == "OBRA", CatEstatus.clave == "FINIQUITADA")
+                ).first()
+                if est_cerrada:
+                    obra.id_estatus = est_cerrada.id_estatus
+                    session.add(obra)
+                contrato = session.exec(select(Contratos).where(Contratos.id_obra == obra.id_obra)).first()
+                est_cont_fin = session.exec(
+                    select(CatEstatus).where(CatEstatus.ambito == "CONTRATO", CatEstatus.clave == "FINIQUITADO")
+                ).first()
+                if contrato and est_cont_fin:
+                    contrato.id_estatus = est_cont_fin.id_estatus
+                    session.add(contrato)
 
         session.commit()
         session.refresh(nota)
@@ -327,8 +488,8 @@ class BitacoraService:
             id_usuario=usuario.id_usuario,
             id_obra=nota.id_obra,
             tipo_accion="FIRMA",
-            accion_ejecutada=f"FIRMA_NOTA_BITACORA_{nota.id_nota}",
-            descripcion=f"Firma electrónica de nota #{nota.consecutivo_nota} ({clave_tipo})",
+            accion_ejecutada=f"FIRMA_NOTA_BITACORA_{nota.id_nota}_USR_{usuario.id_usuario}",
+            descripcion=f"Firma electrónica SAT de {rol_nombre} en nota #{nota.consecutivo_nota} ({clave_tipo})",
             ip_origen=ip_origen
         )
         return BitacoraService._enriquecer_nota(session, nota)
@@ -355,39 +516,54 @@ class BitacoraService:
 # ==========================================
 class EvidenciaService:
     @staticmethod
-    def agregar_evidencia(
-        session: Session, ev_in: models.EvidenciaAdjuntaCreate
-    ) -> EvidenciaAdjunta:
-        tiene_nota = ev_in.id_nota is not None
-        tiene_reporte = ev_in.id_reporte is not None
+    def validar_destino_evidencia(
+        session: Session, id_nota: Optional[int], id_reporte: Optional[int]
+    ) -> int:
+        """Valida XOR, existencia, bitácora no cerrada e inmutabilidad; retorna id_obra del destino."""
+        tiene_nota = id_nota is not None
+        tiene_reporte = id_reporte is not None
         if tiene_nota == tiene_reporte:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Debe vincular la evidencia exactamente a una nota de bitácora (id_nota) o a un reporte de supervisión (id_reporte), no a ambos."
             )
 
-        validar_formato_y_tamano_archivo(ev_in.ruta_archivo, (".pdf", ".jpg", ".jpeg", ".png"))
-
-        if ev_in.id_nota is not None:
-            nota = session.get(BitacoraNotas, ev_in.id_nota)
+        if id_nota is not None:
+            nota = session.get(BitacoraNotas, id_nota)
             if not nota:
                 raise HTTPException(status_code=404, detail="Nota de bitácora no encontrada.")
             BitacoraService._verificar_bitacora_no_cerrada(session, nota.id_obra)
-            if nota.firmada:
+            total_firmas = session.exec(
+                select(func.count(col(BitacoraNotasFirmas.id_firma))).where(
+                    BitacoraNotasFirmas.id_nota == nota.id_nota
+                )
+            ).one()
+            if nota.firmada or total_firmas > 0:
                 raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    status_code=status.HTTP_403_FORBIDDEN,
                     detail="RN-SUPT-05.3 / RNF-SEG-02: No se pueden agregar evidencias a una nota de bitácora ya firmada."
                 )
-        elif ev_in.id_reporte is not None:
-            reporte = session.get(ReporteDiarioSupervision, ev_in.id_reporte)
-            if not reporte:
-                raise HTTPException(status_code=404, detail="Reporte de supervisión no encontrado.")
-            est_rep = session.get(CatEstatus, reporte.id_estatus_reporte)
-            if est_rep and est_rep.clave == "FIRMADO":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="RN-SUP-03.4 / RNF-SEG-02: No se pueden agregar evidencias a un reporte de supervisión ya firmado."
-                )
+            return nota.id_obra
+
+        assert id_reporte is not None
+        reporte = session.get(ReporteDiarioSupervision, id_reporte)
+        if not reporte:
+            raise HTTPException(status_code=404, detail="Reporte de supervisión no encontrado.")
+        BitacoraService._verificar_bitacora_no_cerrada(session, reporte.id_obra)
+        est_rep = session.get(CatEstatus, reporte.id_estatus_reporte)
+        if est_rep and est_rep.clave == "FIRMADO":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="RN-SUP-03.4 / RNF-SEG-02: No se pueden agregar evidencias a un reporte de supervisión ya firmado."
+            )
+        return reporte.id_obra
+
+    @staticmethod
+    def agregar_evidencia(
+        session: Session, ev_in: models.EvidenciaAdjuntaCreate
+    ) -> EvidenciaAdjunta:
+        validar_formato_y_tamano_archivo(ev_in.ruta_archivo, (".pdf", ".jpg", ".jpeg", ".png"))
+        EvidenciaService.validar_destino_evidencia(session, ev_in.id_nota, ev_in.id_reporte)
 
         nueva_ev = EvidenciaAdjunta(
             id_nota=ev_in.id_nota,
@@ -410,17 +586,24 @@ class EvidenciaService:
             nota = session.get(BitacoraNotas, ev.id_nota)
             if nota:
                 BitacoraService._verificar_bitacora_no_cerrada(session, nota.id_obra)
-                if nota.firmada:
+                total_firmas = session.exec(
+                    select(func.count(col(BitacoraNotasFirmas.id_firma))).where(
+                        BitacoraNotasFirmas.id_nota == nota.id_nota
+                    )
+                ).one()
+                if nota.firmada or total_firmas > 0:
                     raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
+                        status_code=status.HTTP_403_FORBIDDEN,
                         detail="RN-SUPT-05.3 / RNF-SEG-02: Prohibido eliminar evidencias de una nota de bitácora ya firmada."
                     )
         elif ev.id_reporte is not None:
             reporte = session.get(ReporteDiarioSupervision, ev.id_reporte)
+            if reporte:
+                BitacoraService._verificar_bitacora_no_cerrada(session, reporte.id_obra)
             est_rep = session.get(CatEstatus, reporte.id_estatus_reporte) if reporte else None
             if est_rep and est_rep.clave == "FIRMADO":
                 raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    status_code=status.HTTP_403_FORBIDDEN,
                     detail="RN-SUP-03.4 / RNF-SEG-02: Prohibido eliminar evidencias de un reporte de supervisión ya firmado."
                 )
 
@@ -541,6 +724,14 @@ class SupervisionCalidadService:
         pct_financiero_actual = SupervisionCalidadService._obtener_ultimo_avance_financiero(
             session, reporte.id_obra
         )
+        advertencias_calidad = SupervisionCalidadService.obtener_advertencias_calidad(
+            session, reporte.id_obra
+        )
+        adv_unica = advertencia_calidad
+        if adv_unica is None and advertencias_calidad:
+            adv_unica = (
+                "ADVERTENCIA (RN-SUP-03.3): Esta obra cuenta con ensayos de laboratorio dictaminados como RECHAZADO."
+            )
         return models.ReporteDiarioSupervisionPublic(
             id_reporte=reporte.id_reporte,
             id_obra=reporte.id_obra,
@@ -565,7 +756,8 @@ class SupervisionCalidadService:
                 for inc in incidentes
             ],
             evidencias=[models.EvidenciaAdjuntaPublic(**e.model_dump()) for e in evidencias],
-            advertencia_calidad=advertencia_calidad
+            advertencia_calidad=adv_unica,
+            advertencias_calidad=advertencias_calidad,
         )
 
     @staticmethod
@@ -590,21 +782,43 @@ class SupervisionCalidadService:
             )
 
     @staticmethod
-    def _obra_tiene_ensayos_rechazados(session: Session, id_obra: int) -> bool:
+    def obtener_advertencias_calidad(session: Session, id_obra: int) -> List[str]:
+        """RF-SUP-04 / RNF-USA-03: Lista advertencias informativas por ensayos de laboratorio RECHAZADO."""
         est_rech = session.exec(
             select(CatEstatus).where(CatEstatus.ambito == "CALIDAD", CatEstatus.clave == "RECHAZADO")
         ).first()
         if not est_rech:
-            return False
-        prueba = session.exec(
-            select(ControlCalidadPruebas)
-            .join(ObraConceptos)
-            .where(
-                ObraConceptos.id_obra == id_obra,
-                ControlCalidadPruebas.id_estatus_dictamen == est_rech.id_estatus
+            return []
+        pruebas = list(
+            session.exec(
+                select(ControlCalidadPruebas)
+                .join(ObraConceptos, col(ObraConceptos.id_obra_concepto) == col(ControlCalidadPruebas.id_obra_concepto))
+                .where(
+                    ObraConceptos.id_obra == id_obra,
+                    ControlCalidadPruebas.id_estatus_dictamen == est_rech.id_estatus,
+                )
+                .order_by(col(ControlCalidadPruebas.fecha_muestreo).desc())
+            ).all()
+        )
+        advertencias: List[str] = []
+        for p in pruebas:
+            concepto = session.get(ObraConceptos, p.id_obra_concepto)
+            maestro = (
+                session.get(CatConceptosMaestro, concepto.id_concepto_maestro)
+                if concepto else None
             )
-        ).first()
-        return prueba is not None
+            ensayo = session.get(CatTipoEnsayo, p.id_tipo_ensayo)
+            clave_c = maestro.clave_concepto if maestro else f"ID {p.id_obra_concepto}"
+            nom_ens = ensayo.nombre if ensayo else f"Ensayo ID {p.id_tipo_ensayo}"
+            advertencias.append(
+                f"RF-SUP-04: Prueba #{p.id_prueba} ({nom_ens}) en concepto {clave_c} "
+                f"dictaminada como RECHAZADO (muestreo {p.fecha_muestreo.isoformat()}, valor: {p.valor_obtenido})."
+            )
+        return advertencias
+
+    @staticmethod
+    def _obra_tiene_ensayos_rechazados(session: Session, id_obra: int) -> bool:
+        return len(SupervisionCalidadService.obtener_advertencias_calidad(session, id_obra)) > 0
 
     @staticmethod
     def crear_reporte_borrador(
@@ -720,12 +934,28 @@ class SupervisionCalidadService:
         return SupervisionCalidadService._enriquecer_reporte(session, reporte)
 
     @staticmethod
+    def _validar_minimo_evidencias_reporte(session: Session, id_reporte: int) -> None:
+        total_fotos = session.exec(
+            select(func.count(col(EvidenciaAdjunta.id_evidencia))).where(
+                EvidenciaAdjunta.id_reporte == id_reporte
+            )
+        ).one()
+        if total_fotos < 5:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "El reporte diario de supervisión requiere mínimo 5 fotografías en Evidencia_Adjunta "
+                    f"antes de enviarse o firmarse (actuales: {total_fotos})."
+                ),
+            )
+
+    @staticmethod
     def enviar_reporte(
         session: Session, id_reporte: int
     ) -> models.ReporteDiarioSupervisionPublic:
         """
-        RN-SUP-03.4: Valida que todos los campos obligatorios estén completos para pasar
-        de BORRADOR a ENVIADO (sigue siendo editable mientras no se firme).
+        RN-SUP-03.4: Valida que todos los campos obligatorios estén completos y mínimo 5 fotografías
+        para pasar de BORRADOR a ENVIADO (sigue siendo editable mientras no se firme).
         """
         reporte = session.get(ReporteDiarioSupervision, id_reporte)
         if not reporte:
@@ -753,6 +983,8 @@ class SupervisionCalidadService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"RN-SUP-03.4: Para enviar el reporte debe completar los campos obligatorios: {', '.join(faltantes)}."
             )
+
+        SupervisionCalidadService._validar_minimo_evidencias_reporte(session, reporte.id_reporte)
 
         if reporte.porcentaje_avance_reportado is not None:
             SupervisionCalidadService._validar_progresividad_avance(
@@ -841,15 +1073,19 @@ class SupervisionCalidadService:
                 detail="El reporte debe incluir 'porcentaje_avance_reportado' antes de firmarse."
             )
 
+        SupervisionCalidadService._validar_minimo_evidencias_reporte(session, reporte.id_reporte)
+
         SupervisionCalidadService._validar_progresividad_avance(
             session, reporte.id_obra, reporte.porcentaje_avance_reportado
         )
 
-        sello = validar_firma_electronica_y_generar_sello(
-            firma_plana=firma_in.firma_electronica_supervisor,
-            firma_hash_usuario=supervisor.firma_electronica,
-            id_usuario=supervisor.id_usuario,
-            referencia=f"REPORTE-SUP:{reporte.id_reporte}-OBRA:{reporte.id_obra}"
+        sello = revalidar_credenciales_y_firmar_sat(
+            correo_confirmacion=firma_in.correo_confirmacion,
+            password_confirmacion=firma_in.password_confirmacion,
+            usuario=supervisor,
+            entidad="REPORTE_DIARIO",
+            id_referencia=reporte.id_reporte,
+            cadena_original=f"REPORTE-SUP:{reporte.id_reporte}-OBRA:{reporte.id_obra}-FECHA:{reporte.fecha_reporte}",
         )
 
         reporte.id_estatus_reporte = SupervisionCalidadService._obtener_estatus_reporte_id(session, "FIRMADO")

@@ -1,5 +1,6 @@
-from typing import List
-from fastapi import APIRouter, Depends, Request, status
+from datetime import date
+from typing import List, Literal, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from sqlmodel import Session, select
 from app.core.database import get_session
 from app.core.dependencies import (
@@ -7,6 +8,13 @@ from app.core.dependencies import (
     roles_operativos_obra,
     solo_supervisor,
     verificar_participacion_en_obra,
+)
+from app.core.storage import (
+    EXTENSIONES_EVIDENCIAS,
+    EXTENSIONES_PDF,
+    eliminar_archivo_silencioso,
+    guardar_archivo_local,
+    guardar_lote_archivos_locales,
 )
 from app.models_base import (
     BitacoraNotas,
@@ -40,13 +48,28 @@ def crear_nota_bitacora(
 @router.get("/obras/{id_obra}/notas", response_model=List[models.BitacoraNotaPublic])
 def consultar_bitacora_paginada(
     id_obra: int,
-    skip: int = 0,
-    limit: int = 20,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: Usuarios = Depends(get_current_user)
 ):
     verificar_participacion_en_obra(id_obra, session, current_user)
     return service.BitacoraService.consultar_paginado(session, id_obra, skip=skip, limit=limit)
+
+
+@router.patch("/notas/{id_nota}", response_model=models.BitacoraNotaPublic)
+def editar_nota_bitacora_sin_firmas(
+    id_nota: int,
+    request: Request,
+    nota_in: models.BitacoraNotaUpdate,
+    session: Session = Depends(get_session),
+    current_user: Usuarios = Depends(roles_operativos_obra)
+):
+    nota = session.get(BitacoraNotas, id_nota)
+    if nota:
+        verificar_participacion_en_obra(nota.id_obra, session, current_user)
+    ip = request.client.host if request.client else "127.0.0.1"
+    return service.BitacoraService.editar_nota(session, id_nota, nota_in, current_user, ip)
 
 
 @router.patch("/notas/{id_nota}/firmar", response_model=models.BitacoraNotaPublic)
@@ -72,6 +95,49 @@ def agregar_evidencia_adjunta(
     current_user: Usuarios = Depends(roles_operativos_obra)
 ):
     return service.EvidenciaService.agregar_evidencia(session, ev_in)
+
+
+@router.post(
+    "/evidencias/upload",
+    response_model=List[models.EvidenciaAdjuntaPublic],
+    status_code=status.HTTP_201_CREATED,
+)
+def subir_evidencias_adjuntas(
+    archivos: List[UploadFile] = File(...),
+    id_nota: Optional[int] = Form(default=None),
+    id_reporte: Optional[int] = Form(default=None),
+    descripcion_pie_foto: Optional[str] = Form(default=None),
+    session: Session = Depends(get_session),
+    current_user: Usuarios = Depends(roles_operativos_obra),
+):
+    id_obra = service.EvidenciaService.validar_destino_evidencia(session, id_nota, id_reporte)
+    verificar_participacion_en_obra(id_obra, session, current_user)
+
+    guardados = guardar_lote_archivos_locales(
+        files=archivos,
+        subcarpeta=f"evidencias/obra_{id_obra}",
+        extensiones_permitidas=EXTENSIONES_EVIDENCIAS,
+    )
+    creadas: List[EvidenciaAdjunta] = []
+    try:
+        for ruta_rel, nombre_orig in guardados:
+            ev = EvidenciaAdjunta(
+                id_nota=id_nota,
+                id_reporte=id_reporte,
+                ruta_archivo=ruta_rel,
+                descripcion_pie_foto=descripcion_pie_foto or nombre_orig,
+            )
+            session.add(ev)
+            creadas.append(ev)
+        session.commit()
+        for ev in creadas:
+            session.refresh(ev)
+        return creadas
+    except Exception:
+        session.rollback()
+        for ruta_rel, _ in guardados:
+            eliminar_archivo_silencioso(ruta_rel)
+        raise
 
 
 @router.get("/notas/{id_nota}/evidencias", response_model=List[models.EvidenciaAdjuntaPublic])
@@ -188,8 +254,8 @@ def actualizar_estatus_incidente_reporte(
 @router.get("/obras/{id_obra}/reportes-diarios", response_model=List[models.ReporteDiarioSupervisionPublic])
 def listar_reportes_diarios_obra(
     id_obra: int,
-    skip: int = 0,
-    limit: int = 20,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: Usuarios = Depends(get_current_user)
 ):
@@ -214,6 +280,46 @@ def registrar_prueba_calidad(
     if conc:
         verificar_participacion_en_obra(conc.id_obra, session, supervisor)
     return service.SupervisionCalidadService.registrar_prueba_calidad(session, prueba_in)
+
+
+@router.post(
+    "/calidad-pruebas/upload",
+    response_model=models.ControlCalidadPruebaPublic,
+    status_code=status.HTTP_201_CREATED,
+)
+def subir_prueba_calidad(
+    id_obra_concepto: int = Form(...),
+    id_tipo_ensayo: int = Form(...),
+    clave_dictamen: Literal["APROBADO", "RECHAZADO"] = Form(...),
+    fecha_muestreo: date = Form(...),
+    valor_obtenido: str = Form(...),
+    archivo: UploadFile = File(...),
+    session: Session = Depends(get_session),
+    supervisor: Usuarios = Depends(solo_supervisor),
+):
+    conc = session.get(ObraConceptos, id_obra_concepto)
+    if not conc:
+        raise HTTPException(status_code=404, detail="Concepto de obra no encontrado.")
+    verificar_participacion_en_obra(conc.id_obra, session, supervisor)
+
+    ruta_pdf, _ = guardar_archivo_local(
+        file=archivo,
+        subcarpeta=f"calidad/obra_{conc.id_obra}",
+        extensiones_permitidas=EXTENSIONES_PDF,
+    )
+    try:
+        prueba_in = models.ControlCalidadPruebaCreate(
+            id_obra_concepto=id_obra_concepto,
+            id_tipo_ensayo=id_tipo_ensayo,
+            clave_dictamen=clave_dictamen,
+            fecha_muestreo=fecha_muestreo,
+            valor_obtenido=valor_obtenido,
+            url_reporte_laboratorio=ruta_pdf,
+        )
+        return service.SupervisionCalidadService.registrar_prueba_calidad(session, prueba_in)
+    except Exception:
+        eliminar_archivo_silencioso(ruta_pdf)
+        raise
 
 
 @router.get("/obras/{id_obra}/calidad-pruebas", response_model=List[models.ControlCalidadPruebaPublic])

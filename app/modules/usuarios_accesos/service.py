@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import re
 from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlmodel import Session, col, func, or_, select
@@ -6,6 +7,7 @@ from app.core.security import get_password_hash
 from app.models_base import (
     AuditoriaLogs,
     BitacoraNotas,
+    BitacoraNotasFirmas,
     CatCorreosAutorizados,
     CatEstatus,
     Contratistas,
@@ -20,6 +22,9 @@ from app.models_base import (
     Usuarios,
 )
 from . import models
+
+ROLES_RFC_OBLIGATORIO = {"RESIDENTE", "SUPERVISOR", "SUPERINTENDENTE"}
+RFC_PATRON = re.compile(r"^[A-Z0-9]{12,13}$")
 
 
 # ==========================================
@@ -63,6 +68,33 @@ class AuditoriaService:
         session.commit()
         session.refresh(nuevo_log)
         return nuevo_log
+
+    @staticmethod
+    def consultar_bitacora_auditoria(
+        session: Session, skip: int = 0, limit: int = 20
+    ) -> List[models.AuditoriaLogPublic]:
+        filas = list(
+            session.exec(
+                select(AuditoriaLogs, TipoAccion)
+                .join(TipoAccion, col(TipoAccion.id_accion) == col(AuditoriaLogs.id_accion))
+                .order_by(col(AuditoriaLogs.fecha_inicio).desc())
+                .offset(skip)
+                .limit(limit)
+            ).all()
+        )
+        return [
+            models.AuditoriaLogPublic(
+                id_log=log.id_log,
+                id_obra=log.id_obra,
+                id_usuario=log.id_usuario,
+                id_accion=log.id_accion,
+                accion_nombre=tipo.accion_ejecutada or tipo.tipo_accion,
+                ip_origen=log.ip_origen,
+                fecha_inicio=log.fecha_inicio,
+                fecha_cierre=log.fecha_cierre,
+            )
+            for log, tipo in filas
+        ]
 
 
 # ==========================================
@@ -248,13 +280,57 @@ class UsuarioService:
         ).one()
 
     @staticmethod
+    def _normalizar_y_validar_rfc(
+        session: Session,
+        rfc_raw: Optional[str],
+        nombre_rol: str,
+        id_usuario_excluir: Optional[int] = None,
+    ) -> Optional[str]:
+        """RF-ADM-01 / RNF-SEG-04: Normaliza RFC a mayúsculas y exige RFC único en roles operativos."""
+        rfc_norm: Optional[str] = None
+        if rfc_raw is not None:
+            limpio = rfc_raw.strip().upper()
+            rfc_norm = limpio if limpio else None
+
+        rol_upper = nombre_rol.strip().upper()
+        if rol_upper in ROLES_RFC_OBLIGATORIO and not rfc_norm:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"RF-ADM-01: El RFC es obligatorio para usuarios con rol {rol_upper} "
+                    "(requerido para firma electrónica SAT)."
+                ),
+            )
+
+        if rfc_norm is not None:
+            if not RFC_PATRON.fullmatch(rfc_norm):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="RF-ADM-01: El RFC debe contener entre 12 y 13 caracteres alfanuméricos.",
+                )
+            stmt_rfc = select(Usuarios).where(Usuarios.rfc == rfc_norm)
+            if id_usuario_excluir is not None:
+                stmt_rfc = stmt_rfc.where(col(Usuarios.id_usuario) != id_usuario_excluir)
+            duplicado_rfc = session.exec(stmt_rfc).first()
+            if duplicado_rfc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"RF-ADM-01: El RFC '{rfc_norm}' ya se encuentra registrado en otro usuario.",
+                )
+
+        return rfc_norm
+
+    @staticmethod
     def _usuario_tiene_historial_o_asignacion(session: Session, id_usuario: int) -> bool:
-        """RN-ADM-02.2: Verifica si el usuario tiene asignaciones o historial en bitácora/estimaciones."""
+        """RN-ADM-02.2: Verifica si el usuario tiene asignaciones, firmas en bitácora o historial en estimaciones."""
         tiene_asignacion = session.exec(
             select(ObrasAsignaciones).where(ObrasAsignaciones.id_usuario == id_usuario)
         ).first()
         tiene_bitacora = session.exec(
             select(BitacoraNotas).where(BitacoraNotas.id_usuario == id_usuario)
+        ).first()
+        tiene_firma_bitacora = session.exec(
+            select(BitacoraNotasFirmas).where(BitacoraNotasFirmas.id_usuario == id_usuario)
         ).first()
         tiene_estimacion = session.exec(
             select(Estimaciones).where(Estimaciones.id_superintendente == id_usuario)
@@ -262,7 +338,13 @@ class UsuarioService:
         tiene_revision = session.exec(
             select(RevisionEstimaciones).where(RevisionEstimaciones.id_supervisor == id_usuario)
         ).first()
-        return any([tiene_asignacion, tiene_bitacora, tiene_estimacion, tiene_revision])
+        return any([
+            tiene_asignacion,
+            tiene_bitacora,
+            tiene_firma_bitacora,
+            tiene_estimacion,
+            tiene_revision,
+        ])
 
     @staticmethod
     def crear(
@@ -287,6 +369,13 @@ class UsuarioService:
         # RN-ADM-01.8 a RN-ADM-01.11: Validar correo contra diccionario institucional o de contratista
         DiccionarioCorreoService.validar_correo_para_rol(session, correo_str, rol.nombre)
 
+        # RF-ADM-01 / RNF-SEG-04: Normalización y unicidad de RFC (obligatorio en roles operativos)
+        rfc_norm = UsuarioService._normalizar_y_validar_rfc(
+            session=session,
+            rfc_raw=usuario_in.rfc,
+            nombre_rol=rol.nombre,
+        )
+
         # RN-ADM-01.2 y RNF-SEG-01: Hash tanto para contraseña como para firma electrónica
         firma_hash = (
             get_password_hash(usuario_in.firma_electronica)
@@ -298,6 +387,7 @@ class UsuarioService:
             id_rol_usuario=usuario_in.id_rol_usuario,
             nombre_completo=usuario_in.nombre_completo,
             correo=correo_str,
+            rfc=rfc_norm,
             password_hash=get_password_hash(usuario_in.password),
             firma_electronica=firma_hash,
             activo=True
@@ -369,6 +459,17 @@ class UsuarioService:
                 if rol_objetivo:
                     DiccionarioCorreoService.validar_correo_para_rol(session, correo_nuevo, rol_objetivo.nombre)
                 usuario.correo = correo_nuevo
+
+        rfc_candidato = (
+            usuario_in.rfc if "rfc" in usuario_in.model_fields_set else usuario.rfc
+        )
+        nombre_rol_objetivo = rol_objetivo.nombre if rol_objetivo else ""
+        usuario.rfc = UsuarioService._normalizar_y_validar_rfc(
+            session=session,
+            rfc_raw=rfc_candidato,
+            nombre_rol=nombre_rol_objetivo,
+            id_usuario_excluir=usuario.id_usuario,
+        )
 
         if usuario_in.nombre_completo:
             usuario.nombre_completo = usuario_in.nombre_completo
@@ -528,7 +629,7 @@ class AsignacionObraService:
     @staticmethod
     def asignar_usuario_a_obra(
         session: Session, asig_in: models.ObraAsignacionCreate, admin_actual: Usuarios, ip_origen: str
-    ) -> ObrasAsignaciones:
+    ) -> models.ObraAsignacionPublic:
         obra = session.get(Obras, asig_in.id_obra)
         if not obra:
             raise HTTPException(status_code=404, detail="La obra especificada no existe.")
@@ -597,7 +698,45 @@ class AsignacionObraService:
             descripcion=f"Asignación de {rol_nombre} (ID {usuario.id_usuario}) a Obra {obra.id_obra}",
             ip_origen=ip_origen
         )
-        return nueva_asig
+        return AsignacionObraService._enriquecer_asignacion(session, nueva_asig)
+
+    @staticmethod
+    def _enriquecer_asignacion(
+        session: Session, asig: ObrasAsignaciones
+    ) -> models.ObraAsignacionPublic:
+        hoy = date.today()
+        usuario = session.get(Usuarios, asig.id_usuario)
+        rol = session.get(RolUsuario, usuario.id_rol_usuario) if usuario else None
+        vigente_por_fecha = (
+            asig.fecha_fin_asignacion is None or asig.fecha_fin_asignacion > hoy
+        )
+        activa = bool(usuario and usuario.activo and vigente_por_fecha)
+        return models.ObraAsignacionPublic(
+            id_asignacion=asig.id_asignacion,
+            id_obra=asig.id_obra,
+            id_usuario=asig.id_usuario,
+            fecha_inicio_asignacion=asig.fecha_inicio_asignacion,
+            fecha_fin_asignacion=asig.fecha_fin_asignacion,
+            activa=activa,
+            nombre_usuario=usuario.nombre_completo if usuario else None,
+            rol_nombre=rol.nombre if rol else None,
+        )
+
+    @staticmethod
+    def listar_asignaciones_por_obra(
+        session: Session, id_obra: int
+    ) -> List[models.ObraAsignacionPublic]:
+        asignaciones = list(
+            session.exec(
+                select(ObrasAsignaciones)
+                .where(ObrasAsignaciones.id_obra == id_obra)
+                .order_by(col(ObrasAsignaciones.id_asignacion).desc())
+            ).all()
+        )
+        return [
+            AsignacionObraService._enriquecer_asignacion(session, a)
+            for a in asignaciones
+        ]
 
     @staticmethod
     def desvincular_usuario_de_obra(
