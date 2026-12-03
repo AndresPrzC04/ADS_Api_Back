@@ -471,10 +471,12 @@ class UsuarioService:
             id_usuario_excluir=usuario.id_usuario,
         )
 
+        cambio_password = False
         if usuario_in.nombre_completo:
             usuario.nombre_completo = usuario_in.nombre_completo
         if usuario_in.password:
             usuario.password_hash = get_password_hash(usuario_in.password)
+            cambio_password = True
         if usuario_in.firma_electronica:
             usuario.firma_electronica = get_password_hash(usuario_in.firma_electronica)
 
@@ -482,12 +484,17 @@ class UsuarioService:
         session.commit()
         session.refresh(usuario)
 
+        detalle_mod = (
+            f"Restablecimiento de contraseña y modificación de datos del usuario ID {id_usuario}"
+            if cambio_password
+            else f"Modificación de datos del usuario ID {id_usuario}"
+        )
         AuditoriaService.registrar_evento(
             session=session,
             id_usuario=admin_actual.id_usuario,
             tipo_accion="MODIFICACION",
             accion_ejecutada="ACTUALIZACION_USUARIO",
-            descripcion=f"Modificación de datos del usuario ID {id_usuario}",
+            descripcion=detalle_mod,
             ip_origen=ip_origen
         )
         return usuario

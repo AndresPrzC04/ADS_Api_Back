@@ -779,7 +779,7 @@ class CatalogoConceptosService:
             nombre_o_ruta=nombre_archivo,
             extensiones_validas=(".xlsx",),
             tamano_bytes=len(contenido_archivo),
-            max_mb=10
+            max_mb=25
         )
 
         import openpyxl
@@ -1104,7 +1104,7 @@ class CatalogoConceptosService:
             nombre_o_ruta=nombre_archivo,
             extensiones_validas=(".xlsx",),
             tamano_bytes=len(contenido_archivo),
-            max_mb=10
+            max_mb=25
         )
 
         import openpyxl

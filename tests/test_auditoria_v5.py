@@ -375,7 +375,8 @@ class TestAuditoriaV5(unittest.TestCase):
         sat_path = ROOT_DIR / "sat_mock_api" / "main.py"
         if not sat_path.is_file():
             sat_path = ROOT_DIR.parent / "sat_mock_api" / "main.py"
-        self.assertTrue(sat_path.is_file(), "No se encontró sat_mock_api/main.py en el proyecto")
+        if not sat_path.is_file():
+            self.skipTest("sat_mock_api corre como repositorio/servicio externo fuera de esta carpeta.")
         spec = importlib.util.spec_from_file_location("sat_mock_sibling", sat_path)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
@@ -1437,7 +1438,7 @@ class TestAuditoriaV5(unittest.TestCase):
         obra, _ = self._crear_obra_operativa_base(nombre="Obra Finiquito y Pulido")
         self._cargar_concepto_y_apertura(obra, cantidad=Decimal("10.00"), precio=Decimal("1000.00"), clave="FIN-01")
 
-        # 1. Nota operativa SEGUIMIENTO exige mínimo 5 fotos en primera firma y expone nombre_usuario / rol_usuario
+        # 1. Nota general SEGUIMIENTO ya no exige mínimo 5 fotos (0 mínimas) y expone nombre_usuario / rol_usuario
         r_seg = self.client.post(
             "/api/v1/bitacora-expediente/notas",
             json={
@@ -1451,15 +1452,6 @@ class TestAuditoriaV5(unittest.TestCase):
         self.assertEqual(r_seg.status_code, 201, r_seg.text)
         id_seg = r_seg.json()["id_nota"]
 
-        with patch("app.core.security.solicitar_firma_externa", return_value="SELLO-SEG-FAIL"):
-            r_seg_sin_fotos = self.client.patch(
-                f"/api/v1/bitacora-expediente/notas/{id_seg}/firmar",
-                json={"correo_confirmacion": self.supervisor.correo, "password_confirmacion": "Supervisor1234!"},
-                headers=_auth_header(self.supervisor),
-            )
-        self.assertEqual(r_seg_sin_fotos.status_code, 400, r_seg_sin_fotos.text)
-
-        self._adjuntar_fotos_nota(id_seg, self.supervisor, cantidad=5)
         with patch("app.core.security.solicitar_firma_externa", return_value="SELLO-SEG-OK"):
             r_seg_ok = self.client.patch(
                 f"/api/v1/bitacora-expediente/notas/{id_seg}/firmar",
@@ -1563,6 +1555,217 @@ class TestAuditoriaV5(unittest.TestCase):
         expose = r_ref.headers.get("access-control-expose-headers", "")
         self.assertIn("X-Refreshed-Token", expose)
         self.assertIn("Content-Disposition", expose)
+
+    def test_20_revision_academica_fechas_decimales_bitacora_25mb_y_permisos(self) -> None:
+        from app.core.security import validar_formato_y_tamano_archivo
+        from app.core.storage import MAX_MB_POR_ARCHIVO_DEFAULT
+        from fastapi import HTTPException
+
+        hoy = date.today()
+        obra, _ = self._crear_obra_operativa_base(
+            nombre="Obra Revisión Académica",
+            presupuesto=Decimal("1000000.00"),
+            fecha_fin=hoy + timedelta(days=120),
+        )
+        conc = self._cargar_concepto_y_apertura(
+            obra, cantidad=Decimal("100.00"), precio=Decimal("10000.00"), clave="ACAD-01"
+        )
+
+        # 1. Edición de fechas en estimación BORRADOR/RECHAZADA + validación traslape + retencion_atraso
+        tipo_ord = self.session.exec(select(CatTipoEstimacion).where(CatTipoEstimacion.clave == "ORDINARIA")).first()
+        assert tipo_ord is not None
+        r_e1 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": tipo_ord.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": (hoy - timedelta(days=20)).isoformat(),
+                "periodo_fin": (hoy - timedelta(days=11)).isoformat(),
+                "detalles": [{"id_obra_concepto": conc.id_obra_concepto, "cantidad_estimada": "10.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_e1.status_code, 201, r_e1.text)
+        r_e2 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": tipo_ord.id_tipo_estimacion,
+                "numero_estimacion": 2,
+                "periodo_inicio": (hoy - timedelta(days=10)).isoformat(),
+                "periodo_fin": (hoy - timedelta(days=1)).isoformat(),
+                "retencion_atraso": "500.00",
+                "detalles": [{"id_obra_concepto": conc.id_obra_concepto, "cantidad_estimada": "10.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_e2.status_code, 201, r_e2.text)
+        id_e2 = r_e2.json()["id_estimacion"]
+
+        # Traslape con Est #1 -> 400
+        r_traslape = self.client.patch(
+            f"/api/v1/estimaciones/{id_e2}/corregir",
+            json={"periodo_inicio": (hoy - timedelta(days=15)).isoformat()},
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_traslape.status_code, 400, r_traslape.text)
+
+        # Fuera de rango contractual -> 400
+        r_fuera = self.client.patch(
+            f"/api/v1/estimaciones/{id_e2}/corregir",
+            json={"periodo_fin": (obra.fecha_fin + timedelta(days=5)).isoformat()},
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_fuera.status_code, 400, r_fuera.text)
+
+        # Fechas válidas + retencion_atraso actualizada -> 200 y reflejada en carátula
+        r_fechas_ok = self.client.patch(
+            f"/api/v1/estimaciones/{id_e2}/corregir",
+            json={
+                "periodo_inicio": (hoy - timedelta(days=9)).isoformat(),
+                "periodo_fin": hoy.isoformat(),
+                "retencion_atraso": "1000.00",
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_fechas_ok.status_code, 200, r_fechas_ok.text)
+        self.assertEqual(r_fechas_ok.json()["periodo_inicio"], (hoy - timedelta(days=9)).isoformat())
+        self.assertEqual(Decimal(str(r_fechas_ok.json()["retencion_atraso"])), Decimal("1000.00"))
+        r_car = self.client.get(f"/api/v1/estimaciones/{id_e2}/caratula", headers=_auth_header(self.superintendente))
+        self.assertEqual(r_car.status_code, 200)
+        self.assertEqual(Decimal(str(r_car.json()["retencion_atraso"])), Decimal("1000.00"))
+
+        # 2. Precisión decimal estricta (máx. 2 decimales) en Reporte Diario (create y update)
+        r_dec_bad = self.client.post(
+            "/api/v1/bitacora-expediente/reportes-diarios",
+            json={
+                "id_obra": obra.id_obra,
+                "fecha_reporte": hoy.isoformat(),
+                "porcentaje_avance_reportado": 1.999999999999999,
+            },
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertIn(r_dec_bad.status_code, {400, 422}, r_dec_bad.text)
+
+        r_rep_ok = self.client.post(
+            "/api/v1/bitacora-expediente/reportes-diarios",
+            json={
+                "id_obra": obra.id_obra,
+                "fecha_reporte": hoy.isoformat(),
+                "actividades_realizadas": "Avance preciso",
+                "clima": "SOLEADO",
+                "personal_cantidad": 8,
+                "porcentaje_avance_reportado": "12.50",
+            },
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_rep_ok.status_code, 201, r_rep_ok.text)
+        id_rep = r_rep_ok.json()["id_reporte"]
+
+        r_upd_bad = self.client.patch(
+            f"/api/v1/bitacora-expediente/reportes-diarios/{id_rep}",
+            json={"porcentaje_avance_reportado": "15.123"},
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertIn(r_upd_bad.status_code, {400, 422}, r_upd_bad.text)
+
+        # 3a. DELETE evidencias permitido en BORRADOR y bloqueado (403) cuando reporte está ENVIADO
+        self._adjuntar_fotos_reporte(id_rep, cantidad=6)
+        r_evs = self.client.get(
+            f"/api/v1/bitacora-expediente/reportes-diarios/{id_rep}/evidencias",
+            headers=_auth_header(self.supervisor),
+        )
+        evs = r_evs.json()
+        self.assertEqual(len(evs), 6)
+        r_del_borr = self.client.delete(
+            f"/api/v1/bitacora-expediente/evidencias/{evs[0]['id_evidencia']}",
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_del_borr.status_code, 200, r_del_borr.text)
+
+        r_env_rep = self.client.patch(
+            f"/api/v1/bitacora-expediente/reportes-diarios/{id_rep}/enviar",
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_env_rep.status_code, 200, r_env_rep.text)
+        r_del_env = self.client.delete(
+            f"/api/v1/bitacora-expediente/evidencias/{evs[1]['id_evidencia']}",
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_del_env.status_code, 403, r_del_env.text)
+
+        # 3b. Máximo una APERTURA (409) y máximo un CIERRE (409), y SUPERVISOR ampliado
+        r_dup_ap = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "APERTURA", "asunto": "Dup", "descripcion": "Dup"},
+            headers=_auth_header(self.residente),
+        )
+        self.assertEqual(r_dup_ap.status_code, 409, r_dup_ap.text)
+
+        r_c1 = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "CIERRE", "asunto": "Cierre 1", "descripcion": "Borrador"},
+            headers=_auth_header(self.residente),
+        )
+        self.assertEqual(r_c1.status_code, 201, r_c1.text)
+        r_c2 = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "CIERRE", "asunto": "Cierre 2", "descripcion": "Dup"},
+            headers=_auth_header(self.residente),
+        )
+        self.assertEqual(r_c2.status_code, 409, r_c2.text)
+
+        # Supervisor puede emitir SOLICITUD y ORDEN_TRABAJO, pero NO APERTURA/CIERRE/AVISO_TERMINACION
+        r_sup_sol = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "SOLICITUD", "asunto": "Solicitud Sup", "descripcion": "Ok"},
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_sup_sol.status_code, 201, r_sup_sol.text)
+        r_sup_av = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "AVISO_TERMINACION", "asunto": "No", "descripcion": "No"},
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_sup_av.status_code, 403)
+
+        # 4. Límite de archivo 25 MB
+        self.assertEqual(MAX_MB_POR_ARCHIVO_DEFAULT, 25)
+        validar_formato_y_tamano_archivo("plano.pdf", (".pdf",), tamano_bytes=20 * 1024 * 1024)
+        with self.assertRaises(HTTPException) as ctx_26:
+            validar_formato_y_tamano_archivo("plano.pdf", (".pdf",), tamano_bytes=26 * 1024 * 1024)
+        self.assertEqual(ctx_26.exception.status_code, 400)
+
+        # 5. RESIDENTE bloqueado (403) al importar Excel de catálogo de obra
+        r_res_xls = self.client.post(
+            f"/api/v1/obras-contratos/obras/{obra.id_obra}/catalogo/importar-excel",
+            files={"archivo": ("cat.xlsx", b"PK\x03\x04DUMMY", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            headers=_auth_header(self.residente),
+        )
+        self.assertEqual(r_res_xls.status_code, 403, r_res_xls.text)
+
+        # 6. Restablecimiento de contraseña por Administrador + login + Auditoria_Logs
+        r_pwd = self.client.patch(
+            f"/api/v1/usuarios-accesos/usuarios/{self.supervisor.id_usuario}",
+            json={"password": "NuevaClave2026!"},
+            headers=_auth_header(self.admin),
+        )
+        self.assertEqual(r_pwd.status_code, 200, r_pwd.text)
+        self.session.refresh(self.supervisor)
+        self.assertTrue(self.supervisor.password_hash.startswith("$2b$12$"))
+
+        r_login_new = self.client.post(
+            "/api/v1/usuarios-accesos/login",
+            data={"username": self.supervisor.correo, "password": "NuevaClave2026!"},
+        )
+        self.assertEqual(r_login_new.status_code, 200, r_login_new.text)
+        aud_upd = self.session.exec(
+            select(AuditoriaLogs, TipoAccion)
+            .join(TipoAccion)
+            .where(TipoAccion.accion_ejecutada == "ACTUALIZACION_USUARIO")
+        ).first()
+        self.assertIsNotNone(aud_upd)
 
 
 if __name__ == "__main__":

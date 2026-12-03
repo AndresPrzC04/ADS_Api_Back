@@ -11,8 +11,8 @@ load_dotenv()
 
 UPLOADS_DIR_DEFAULT = "./uploads"
 MAX_ARCHIVOS_POR_SOLICITUD = 6
-MAX_MB_POR_LOTE = 60
-MAX_MB_POR_ARCHIVO_DEFAULT = 10
+MAX_MB_POR_LOTE = 150
+MAX_MB_POR_ARCHIVO_DEFAULT = 25
 
 EXTENSIONES_EVIDENCIAS: Set[str] = {".pdf", ".jpg", ".jpeg", ".png"}
 EXTENSIONES_PDF: Set[str] = {".pdf"}

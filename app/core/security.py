@@ -93,11 +93,11 @@ def validar_formato_y_tamano_archivo(
     nombre_o_ruta: str,
     extensiones_validas: Tuple[str, ...],
     tamano_bytes: Optional[int] = None,
-    max_mb: int = 10
+    max_mb: int = 25
 ) -> None:
     """
     RNF-REN-01, RNF-USA-05 y RN-SUPT-04.2: Rechaza ejecutables o scripts (.exe, .js, .bat)
-    y verifica que el archivo pertenezca a las extensiones permitidas con máximo 10 MB.
+    y verifica que el archivo pertenezca a las extensiones permitidas con máximo 25 MB.
     """
     if not nombre_o_ruta:
         raise HTTPException(

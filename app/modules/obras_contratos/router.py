@@ -198,7 +198,7 @@ def subir_documento_previo_obra(
         file=archivo,
         subcarpeta=f"obra_{id_obra}/previos",
         extensiones_permitidas=EXTENSIONES_EVIDENCIAS,
-        max_mb=10,
+        max_mb=25,
     )
     ip = request.client.host if request.client else "127.0.0.1"
     try:

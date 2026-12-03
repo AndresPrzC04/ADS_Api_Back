@@ -491,7 +491,7 @@ class EstimacionService:
     def corregir_borrador_o_rechazada(
         session: Session, id_estimacion: int, est_in: models.EstimacionUpdate
     ) -> models.EstimacionPublic:
-        """RF-SUPT-07: Permite al Superintendente ajustar montos y detalles en BORRADOR o tras un RECHAZO."""
+        """RF-SUPT-07: Permite al Superintendente ajustar fechas, montos y detalles en BORRADOR o tras un RECHAZO."""
         est = EstimacionService.obtener_por_id(session, id_estimacion)
         cat_est = session.get(CatEstatus, est.id_estatus)
         if not cat_est or cat_est.clave not in {"BORRADOR", "RECHAZADA", "OBSERVADA"}:
@@ -499,6 +499,54 @@ class EstimacionService:
                 status_code=400,
                 detail="RNF-SEG-02: Solo se pueden corregir estimaciones en estado BORRADOR o RECHAZADA."
             )
+
+        nuevo_inicio = (
+            est_in.periodo_inicio if est_in.periodo_inicio is not None else est.periodo_inicio
+        )
+        nuevo_fin = (
+            est_in.periodo_fin if est_in.periodo_fin is not None else est.periodo_fin
+        )
+        if est_in.periodo_inicio is not None or est_in.periodo_fin is not None:
+            if nuevo_fin < nuevo_inicio:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="La fecha fin del periodo no puede ser menor a la fecha de inicio."
+                )
+
+            obra = session.get(Obras, est.id_obra)
+            if obra and (nuevo_inicio < obra.fecha_inicio or nuevo_fin > obra.fecha_fin):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"El periodo ({nuevo_inicio} a {nuevo_fin}) debe estar dentro del rango "
+                        f"contractual de la obra ({obra.fecha_inicio} a {obra.fecha_fin})."
+                    )
+                )
+
+            tipo_est = session.get(CatTipoEstimacion, est.id_tipo_estimacion)
+            if tipo_est and tipo_est.clave == "ORDINARIA":
+                otras_ordinarias = list(
+                    session.exec(
+                        select(Estimaciones).where(
+                            Estimaciones.id_obra == est.id_obra,
+                            Estimaciones.id_tipo_estimacion == est.id_tipo_estimacion,
+                            col(Estimaciones.id_estimacion) != est.id_estimacion,
+                        )
+                    ).all()
+                )
+                for prev in otras_ordinarias:
+                    if nuevo_inicio <= prev.periodo_fin and nuevo_fin >= prev.periodo_inicio:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"RN-SUPT-03.7: El periodo ({nuevo_inicio} a {nuevo_fin}) se traslapa "
+                                f"con la estimación ordinaria #{prev.numero_estimacion} "
+                                f"({prev.periodo_inicio} a {prev.periodo_fin})."
+                            )
+                        )
+
+            est.periodo_inicio = nuevo_inicio
+            est.periodo_fin = nuevo_fin
 
         nuevo_bruto = est.monto_bruto
         if est_in.detalles is not None:
@@ -539,7 +587,7 @@ class EstimacionService:
             else est.monto_amortizacion
         )
         if est_in.monto_amortizacion is not None and nueva_amort > Decimal("0.00"):
-            ejercicio_est = est.periodo_inicio.year
+            ejercicio_est = nuevo_inicio.year
             monto_ant_ej, _, _, saldo_por_amortizar = (
                 EstimacionService._obtener_contexto_anticipo_ejercicio(
                     session=session,

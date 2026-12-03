@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
+from pydantic import field_validator
 from sqlmodel import Field, SQLModel
 
 
@@ -117,6 +118,17 @@ class ReporteIncidentePublic(SQLModel):
     accion_solucion: Optional[str] = None
 
 
+def _validar_dos_decimales_estricto(v: Optional[Decimal]) -> Optional[Decimal]:
+    if v is None:
+        return v
+    exp = v.normalize().as_tuple().exponent
+    if isinstance(exp, int) and exp < -2:
+        raise ValueError(
+            "El porcentaje de avance físico reportado permite máximo 2 decimales (ej. 12.50)."
+        )
+    return v
+
+
 class ReporteDiarioSupervisionCreate(SQLModel):
     """RN-SUP-03.4: Permite crear en estado BORRADOR con campos parciales / incompletos."""
     id_obra: int
@@ -130,6 +142,11 @@ class ReporteDiarioSupervisionCreate(SQLModel):
     porcentaje_avance_reportado: Optional[Decimal] = Field(default=None, ge=0, le=100)
     incidentes: List[ReporteIncidenteInput] = Field(default_factory=list)
 
+    @field_validator("porcentaje_avance_reportado")
+    @classmethod
+    def validar_decimales_avance(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _validar_dos_decimales_estricto(v)
+
 
 class ReporteDiarioSupervisionUpdate(SQLModel):
     """RN-SUP-03.4: Editable mientras se encuentre en BORRADOR o ENVIADO sin firma."""
@@ -141,6 +158,11 @@ class ReporteDiarioSupervisionUpdate(SQLModel):
     personal_cantidad: Optional[int] = Field(default=None, ge=0)
     porcentaje_avance_reportado: Optional[Decimal] = Field(default=None, ge=0, le=100)
     incidentes: Optional[List[ReporteIncidenteInput]] = None
+
+    @field_validator("porcentaje_avance_reportado")
+    @classmethod
+    def validar_decimales_avance(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _validar_dos_decimales_estricto(v)
 
 
 class ReporteDiarioFirmaInput(SQLModel):

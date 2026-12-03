@@ -113,7 +113,9 @@ class EstimacionCreate(SQLModel):
 
 
 class EstimacionUpdate(SQLModel):
-    """Permite subsanar montos y detalles cuando la estimación está en BORRADOR o RECHAZADA (RF-SUPT-07)."""
+    """Permite subsanar fechas, montos y detalles cuando la estimación está en BORRADOR o RECHAZADA (RF-SUPT-07)."""
+    periodo_inicio: Optional[date] = None
+    periodo_fin: Optional[date] = None
     monto_bruto: Optional[Decimal] = Field(default=None, gt=0)
     monto_amortizacion: Optional[Decimal] = Field(default=None, ge=0)
     retencion_atraso: Optional[Decimal] = Field(default=None, ge=0)

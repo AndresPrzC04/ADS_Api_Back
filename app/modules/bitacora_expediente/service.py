@@ -49,6 +49,11 @@ TIPOS_PERMITIDOS_POR_ROL = {
         "INCIDENCIA_CAMPO",
         "ACUERDO_JUNTA",
         "DICTAMEN_CALIDAD",
+        "SOLICITUD",
+        "INCIDENTE_OPERATIVO",
+        "RESPUESTA",
+        "ORDEN_TRABAJO",
+        "AUTORIZACION_ADICIONALES",
     },
 }
 
@@ -195,6 +200,22 @@ class BitacoraService:
         if not tipo_cat:
             raise HTTPException(status_code=404, detail=f"El tipo de nota '{clave_tipo}' no existe en el catálogo.")
 
+        if clave_tipo in {"APERTURA", "CIERRE"}:
+            nota_unica_existente = session.exec(
+                select(BitacoraNotas).where(
+                    BitacoraNotas.id_obra == obra.id_obra,
+                    BitacoraNotas.id_tipo_nota == tipo_cat.id_tipo_nota,
+                )
+            ).first()
+            if nota_unica_existente:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"La obra ya cuenta con una nota de tipo '{clave_tipo}' en bitácora "
+                        "(máximo una nota de este tipo por obra)."
+                    ),
+                )
+
         ultimo_consecutivo = session.exec(
             select(func.max(col(BitacoraNotas.consecutivo_nota))).where(BitacoraNotas.id_obra == obra.id_obra)
         ).one() or 0
@@ -209,11 +230,6 @@ class BitacoraService:
                     )
                 )
         else:
-            if clave_tipo == "APERTURA":
-                raise HTTPException(
-                    status_code=400,
-                    detail="La obra ya cuenta con su Nota #1 de Apertura de Bitácora."
-                )
             nota_uno = session.exec(
                 select(BitacoraNotas).where(
                     BitacoraNotas.id_obra == obra.id_obra,
@@ -372,45 +388,23 @@ class BitacoraService:
         )
 
         # Validación de mínimo de fotografías en la primera firma:
-        # - AVISO_TERMINACION: mínimo 6 fotos
-        # - Notas técnicas/operativas: mínimo 5 fotos
-        # - Notas administrativas de control (APERTURA, SUSPENSION_TEMPORAL, REANUDACION, CIERRE): exentas (0)
-        if len(firmas_existentes) == 0:
-            tipos_exentos_fotos = {"APERTURA", "SUSPENSION_TEMPORAL", "REANUDACION", "CIERRE"}
-            tipos_operativos_5 = {
-                "SOLICITUD",
-                "INCIDENTE_OPERATIVO",
-                "RESPUESTA",
-                "SEGUIMIENTO",
-                "INCIDENCIA_CAMPO",
-                "ACUERDO_JUNTA",
-                "DICTAMEN_CALIDAD",
-                "ORDEN_TRABAJO",
-                "AUTORIZACION_ADICIONALES",
-            }
-            if clave_tipo == "AVISO_TERMINACION":
-                min_requeridas = max(6, tipo_cat.min_imagenes if tipo_cat else 0)
-            elif clave_tipo in tipos_exentos_fotos:
-                min_requeridas = 0
-            elif clave_tipo in tipos_operativos_5:
-                min_requeridas = max(5, tipo_cat.min_imagenes if tipo_cat else 0)
-            else:
-                min_requeridas = tipo_cat.min_imagenes if tipo_cat else 0
-
-            if min_requeridas > 0:
-                total_fotos = session.exec(
-                    select(func.count(col(EvidenciaAdjunta.id_evidencia))).where(
-                        EvidenciaAdjunta.id_nota == nota.id_nota
-                    )
-                ).one()
-                if total_fotos < min_requeridas:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=(
-                            f"La nota de '{clave_tipo}' requiere mínimo {min_requeridas} "
-                            f"fotografías válidas adjuntas antes de estampar la primera firma (actuales: {total_fotos})."
-                        ),
-                    )
+        # - AVISO_TERMINACION: mínimo 6 fotos (RN-SUPT-05.2)
+        # - Resto de notas de bitácora: 0 fotos mínimas (requisito de 5 fotos aplica únicamente a Reportes Diarios)
+        if len(firmas_existentes) == 0 and clave_tipo == "AVISO_TERMINACION":
+            min_requeridas = max(6, tipo_cat.min_imagenes if tipo_cat else 0)
+            total_fotos = session.exec(
+                select(func.count(col(EvidenciaAdjunta.id_evidencia))).where(
+                    EvidenciaAdjunta.id_nota == nota.id_nota
+                )
+            ).one()
+            if total_fotos < min_requeridas:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"RN-SUPT-05.2: La nota de '{clave_tipo}' requiere mínimo {min_requeridas} "
+                        f"fotografías válidas adjuntas antes de estampar la primera firma (actuales: {total_fotos})."
+                    ),
+                )
 
         sello = revalidar_credenciales_y_firmar_sat(
             correo_confirmacion=firma_in.correo_confirmacion,
@@ -601,10 +595,13 @@ class EvidenciaService:
             if reporte:
                 BitacoraService._verificar_bitacora_no_cerrada(session, reporte.id_obra)
             est_rep = session.get(CatEstatus, reporte.id_estatus_reporte) if reporte else None
-            if est_rep and est_rep.clave == "FIRMADO":
+            if est_rep and est_rep.clave in {"ENVIADO", "FIRMADO"}:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="RN-SUP-03.4 / RNF-SEG-02: Prohibido eliminar evidencias de un reporte de supervisión ya firmado."
+                    detail=(
+                        "RN-SUP-03.4 / RNF-SEG-02: Solo se pueden eliminar fotografías de un reporte diario "
+                        f"en estado BORRADOR (estatus actual: {est_rep.clave})."
+                    )
                 )
 
         session.delete(ev)
