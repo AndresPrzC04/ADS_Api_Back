@@ -118,15 +118,11 @@ class ReporteIncidentePublic(SQLModel):
     accion_solucion: Optional[str] = None
 
 
+from app.core.domain_helpers import validar_max_dos_decimales
+
+
 def _validar_dos_decimales_estricto(v: Optional[Decimal]) -> Optional[Decimal]:
-    if v is None:
-        return v
-    exp = v.normalize().as_tuple().exponent
-    if isinstance(exp, int) and exp < -2:
-        raise ValueError(
-            "El porcentaje de avance físico reportado permite máximo 2 decimales (ej. 12.50)."
-        )
-    return v
+    return validar_max_dos_decimales(v, "porcentaje de avance físico reportado")
 
 
 class ReporteDiarioSupervisionCreate(SQLModel):

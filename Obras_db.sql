@@ -1,5 +1,5 @@
 -- =============================================================================
--- SISTEMA ADMINISTRADOR DE OBRAS PÚBLICAS (PostgreSQL - 34 Tablas en 3NF Estricta)
+-- SISTEMA ADMINISTRADOR DE OBRAS PÚBLICAS (PostgreSQL - 36 Tablas en 3NF Estricta)
 -- 100% sincronizado con app/models_base.py
 -- =============================================================================
 

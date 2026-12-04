@@ -10,7 +10,7 @@ def utc_now() -> datetime:
 
 
 # =============================================================================
-# BLOQUE 1: CATÁLOGOS MAESTROS INSTITUCIONALES (34 Tablas en 3NF Estricta)
+# BLOQUE 1: CATÁLOGOS MAESTROS INSTITUCIONALES (36 Tablas en 3NF Estricta)
 # =============================================================================
 
 # 1. Catálogo de Roles Únicos del Sistema

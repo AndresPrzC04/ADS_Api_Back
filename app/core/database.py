@@ -1,7 +1,7 @@
 import os
 from typing import Generator
 from dotenv import load_dotenv
-from sqlmodel import SQLModel, Session, create_engine, select
+from sqlmodel import SQLModel, Session, create_engine
 
 load_dotenv()
 
