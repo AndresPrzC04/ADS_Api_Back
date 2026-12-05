@@ -7,8 +7,11 @@ from app.core.database import get_session
 from app.core.security import decode_access_token
 from app.models_base import ObrasAsignaciones, Usuarios
 
+# Define el esquema de autenticación y la ruta para iniciar sesión.
+
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/usuarios-accesos/login")
 
+# Obtiene y valida al usuario que realiza la petición mediante su token.
 
 def get_current_user(
     request: Request,
@@ -23,6 +26,7 @@ def get_current_user(
             detail="Credenciales de token inválidas.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+     # Convierte el identificador del token a número entero.
 
     try:
         id_usuario = int(str(sub_raw))
@@ -32,6 +36,7 @@ def get_current_user(
             detail="Identificador de usuario en token inválido.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+     # Busca al usuario en la base de datos.
 
     usuario = session.get(Usuarios, id_usuario)
     if not usuario:
@@ -56,7 +61,7 @@ def get_current_user(
         )
 
     return usuario
-
+# Clase que verifica si el usuario tiene alguno de los roles permitidos.
 
 class RequerirRoles:
     def __init__(self, roles_permitidos: List[str]):
@@ -70,7 +75,7 @@ class RequerirRoles:
                 detail=f"Acceso denegado para el rol '{nombre_rol}'. Roles permitidos: {self.roles_permitidos}"
             )
         return current_user
-
+# Define las restricciones de acceso para cada grupo de roles.
 
 solo_admin = RequerirRoles(["ADMINISTRADOR"])
 solo_directivo_o_admin = RequerirRoles(["ADMINISTRADOR", "DIRECTIVO"])
@@ -80,7 +85,7 @@ solo_superintendente = RequerirRoles(["SUPERINTENDENTE"])
 roles_operativos_obra = RequerirRoles(["RESIDENTE", "SUPERVISOR", "SUPERINTENDENTE"])
 roles_contratos_polizas = RequerirRoles(["ADMINISTRADOR", "RESIDENTE"])
 
-
+# Verifica que el usuario tenga autorización para acceder a una obra.
 def verificar_participacion_en_obra(
     id_obra: int,
     session: Session = Depends(get_session),
@@ -93,7 +98,7 @@ def verificar_participacion_en_obra(
     nombre_rol = current_user.rol.nombre.upper() if current_user.rol else ""
     if nombre_rol in ["ADMINISTRADOR", "DIRECTIVO"]:
         return current_user
-
+    # Obtiene la fecha actual y consulta las asignaciones del usuario en la obra.
     hoy = date.today()
     asignaciones = list(
         session.exec(
@@ -103,7 +108,7 @@ def verificar_participacion_en_obra(
             )
         ).all()
     )
-
+# Identifica si existe una asignación que esté vigente actualmente.
     asignacion_vigente = next(
         (
             a for a in asignaciones
