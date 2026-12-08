@@ -1,0 +1,26 @@
+flowchart LR
+    ADM((Administrador))
+    RES((Residente))
+    DIR((Directivo))
+
+    subgraph S1["ADS — Administración, Obras y Expediente"]
+        CU1([Gestionar usuarios, roles y contraseñas])
+        CU2([Administrar correos autorizados y catálogos])
+        CU3([Crear, editar y filtrar obras])
+        CU4([Asignar y relevar personal operativo])
+        CU5([Gestionar contratos, anticipos y pólizas])
+        CU6([Cargar repositorio previo al inicio])
+        CU7([Consultar y descargar expediente documental])
+        CU8([Consultar logs de auditoría])
+        CU_ACT([Activar obra automáticamente a EN_EJECUCION])
+        CU_VAC([Disparar alerta de vacante operativa])
+    end
+
+    ADM --> CU1 & CU2 & CU3 & CU4 & CU5 & CU6 & CU7 & CU8
+    RES --> CU5 & CU6 & CU7
+    DIR --> CU3 & CU7
+
+    CU4 -. "<<include>>" .-> CU_ACT
+    CU5 -. "<<include>>" .-> CU_ACT
+    CU4 -. "<<extend>>" .-> CU_VAC
+    CU1 -. "<<extend>>" .-> CU_VAC

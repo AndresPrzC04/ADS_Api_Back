@@ -1,0 +1,38 @@
+sequenceDiagram
+    actor Firmante as Residente / Supervisor / Superintendente
+    participant UI as BitacoraPage + SatFirmaModal
+    participant Router as BitacoraRouter
+    participant Svc as BitacoraService
+    participant Sec as Security / FirmaExternaProvider
+    participant SAT as sat_mock_api (:8002)
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Firmante->>UI: Clic en "Firmar nota (SAT)" e ingresa correo + contraseña
+    UI->>Router: PATCH /api/v1/bitacora-expediente/notas/{id}/firmar (skipAuthRedirect=true)
+    Router->>Svc: firmar_nota_bitacora(id_nota, credenciales, usuario)
+    Svc->>ORM: Consultar Bitacora_Notas y Bitacora_Notas_Firmas
+    ORM-->>Svc: Nota + firmas existentes
+
+    alt Obra cerrada (nota CIERRE) o sin permisos
+        Svc-->>UI: HTTP 403 Forbidden
+    else Usuario ya firmó esta nota
+        Svc-->>UI: HTTP 409 Conflict
+    else Validaciones previas OK (incl. >= 6 fotos si AVISO_TERMINACION)
+        Svc->>Sec: revalidar_credenciales_y_firmar_sat(correo, password, rfc, cadena)
+        alt Correo o contraseña de confirmación incorrectos
+            Sec-->>UI: HTTP 401 (propaga error dentro de SatFirmaModal sin cerrar sesión)
+        else Credenciales válidas
+            Sec->>SAT: POST /api/sat/firmar (rfc, cadena_original, entidad, id)
+            alt Simulador SAT no disponible o rechaza RFC
+                SAT-->>Sec: Error de red / HTTP 422
+                Sec-->>UI: HTTP 502 Bad Gateway (aborta sellado)
+            else Sello emitido
+                SAT-->>Sec: HTTP 200 (sello_digital SHA-256)
+                Sec-->>Svc: sello_digital
+                Svc->>ORM: Insertar Bitacora_Notas_Firmas, marcar firmada=True y registrar Auditoria_Logs
+                ORM-->>Svc: Confirmación de transacción
+                Svc-->>UI: HTTP 200 (Nota actualizada + nombre/rol del firmante)
+                UI-->>Firmante: Muestra firma estampada y bloquea edición (inmutable)
+            end
+        end
+    end

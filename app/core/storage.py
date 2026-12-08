@@ -1,3 +1,16 @@
+"""Gestor seguro de almacenamiento local de archivos y evidencias (`./uploads/`).
+
+Contexto del módulo:
+    Administra el guardado, validación de lotes y resolución segura de rutas físicas en el
+    servidor local, aplicando límites de 25 MB por archivo, 6 archivos y 150 MB por lote,
+    nombres aleatorios UUID, bloqueo de ejecutables y prevención de path traversal.
+
+Acciones principales:
+    - `guardar_archivo_local` y `guardar_lote_archivos_local`: Validación y escritura segura.
+    - `resolver_ruta_archivo_segura`: Verificación de pertenencia al directorio `UPLOADS_DIR`.
+    - `eliminar_archivo_silencioso`: Limpieza compensatoria ante fallos transaccionales.
+"""
+
 import os
 import re
 import uuid

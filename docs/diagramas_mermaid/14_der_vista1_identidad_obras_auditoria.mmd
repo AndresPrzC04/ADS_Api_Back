@@ -1,0 +1,149 @@
+erDiagram
+    %% =========================================================================
+    %% DER VISTA 1 (15 Tablas): Identidad, Contratistas, Obras, Contratos,
+    %% Polizas, Expediente Previo y Auditoria — Sincronizado con Obras_db.sql
+    %% =========================================================================
+
+    ROL_USUARIO ||--o{ USUARIOS : "asigna"
+    CONTRATISTAS |o--o{ CAT_CORREOS_AUTORIZADOS : "autoriza"
+    CONTRATISTAS ||--o{ CONTRATOS : "suscribe"
+    CAT_ESTATUS ||--o{ OBRAS : "define_estado"
+    CAT_ESTATUS ||--o{ CONTRATOS : "define_estado"
+    OBRAS ||--o{ OBRAS_ASIGNACIONES : "vincula"
+    USUARIOS ||--o{ OBRAS_ASIGNACIONES : "participa"
+    OBRAS ||--o| CONTRATOS : "formaliza_1a1"
+    CONTRATOS ||--o{ CONTRATO_ANTICIPOS : "desglosa"
+    CONTRATOS ||--o{ POLIZAS : "garantiza"
+    CAT_TIPO_POLIZA ||--o{ POLIZAS : "clasifica"
+    OBRAS ||--o{ OBRA_DOCUMENTOS_PREVIOS : "integra"
+    CAT_TIPO_DOCUMENTO_PREVIO ||--o{ OBRA_DOCUMENTOS_PREVIOS : "tipifica"
+    USUARIOS ||--o{ OBRA_DOCUMENTOS_PREVIOS : "carga"
+    USUARIOS ||--o{ AUDITORIA_LOGS : "ejecuta"
+    OBRAS |o--o{ AUDITORIA_LOGS : "referencia"
+    TIPO_ACCION ||--o{ AUDITORIA_LOGS : "describe"
+
+    ROL_USUARIO {
+        serial id_rol_usuario PK
+        varchar nombre UK "VARCHAR(50)"
+        varchar descripcion "VARCHAR(255)"
+        boolean activo
+    }
+    CAT_ESTATUS {
+        serial id_estatus PK
+        varchar ambito UK "UK(ambito,clave)"
+        varchar clave UK "UK(ambito,clave)"
+        varchar nombre "VARCHAR(100)"
+        boolean activo
+    }
+    CONTRATISTAS {
+        serial id_contratista PK
+        varchar rfc UK "VARCHAR(13)"
+        varchar razon_social "VARCHAR(255)"
+        varchar registro_iva
+        varchar registro_cmic
+        varchar registro_padron
+        boolean activo
+    }
+    CAT_CORREOS_AUTORIZADOS {
+        serial id_correo_autorizado PK
+        int id_contratista FK "NULLABLE"
+        varchar tipo_registro "DOMINIO|CORREO"
+        varchar valor UK "VARCHAR(150)"
+        boolean activo
+    }
+    USUARIOS {
+        serial id_usuario PK
+        int id_rol_usuario FK
+        varchar nombre_completo
+        varchar correo UK
+        varchar rfc UK "12-13 chars"
+        varchar password_hash "bcrypt 12r"
+        varchar firma_electronica
+        boolean activo
+    }
+    OBRAS {
+        serial id_obra PK
+        int id_estatus FK
+        varchar nombre_obra
+        varchar lugar_obra
+        numeric presupuesto_total "NUMERIC(15,2) > 0"
+        date fecha_inicio
+        date fecha_fin
+    }
+    OBRAS_ASIGNACIONES {
+        serial id_asignacion PK
+        int id_usuario FK
+        int id_obra FK
+        date fecha_inicio_asignacion
+        date fecha_fin_asignacion "NULLABLE"
+    }
+    CONTRATOS {
+        serial id_contrato PK
+        int id_obra FK,UK "1a1"
+        int id_contratista FK
+        int id_estatus FK
+        varchar numero_contrato UK
+        date fecha_contrato
+        varchar numero_adendum
+        date fecha_adendum
+        numeric monto_contrato "NUMERIC(15,2)"
+        numeric monto_anticipo "NUMERIC(15,2)"
+        varchar archivo_contrato
+    }
+    CONTRATO_ANTICIPOS {
+        serial id_anticipo PK
+        int id_contrato FK "UK(contrato,anio)"
+        int ejercicio_fiscal ">= 2000"
+        numeric monto_anticipo "NUMERIC(15,2)"
+        numeric porcentaje_amortizacion_default "0..1"
+    }
+    CAT_TIPO_POLIZA {
+        serial id_tipo_poliza PK
+        varchar clave UK
+        varchar nombre
+        boolean activo
+    }
+    POLIZAS {
+        serial id_poliza PK
+        int id_contrato FK
+        int id_tipo_poliza FK
+        varchar numero_poliza UK
+        date fecha_emision
+        date fecha_vencimiento
+        varchar archivo_poliza
+    }
+    CAT_TIPO_DOCUMENTO_PREVIO {
+        serial id_tipo_doc PK
+        varchar clave UK
+        varchar nombre
+        varchar bloque "PLANEACION|CONTRATACION|INICIO_OPERATIVO"
+        boolean obligatorio_recomendado
+        boolean activo
+    }
+    OBRA_DOCUMENTOS_PREVIOS {
+        serial id_doc_previo PK
+        int id_obra FK
+        int id_tipo_doc FK
+        int id_usuario_carga FK
+        varchar nombre_original
+        varchar ruta_archivo "UUID en uploads/"
+        text observaciones
+        timestamp fecha_carga
+        boolean activo
+    }
+    TIPO_ACCION {
+        serial id_accion PK
+        varchar tipo_accion
+        varchar accion_ejecutada UK
+        text descripcion
+        boolean activo
+    }
+    AUDITORIA_LOGS {
+        serial id_log PK
+        int id_obra FK "NULLABLE"
+        int id_usuario FK
+        int id_accion FK
+        varchar ip_origen "VARCHAR(45)"
+        timestamp fecha_inicio
+        timestamp fecha_cierre
+    }

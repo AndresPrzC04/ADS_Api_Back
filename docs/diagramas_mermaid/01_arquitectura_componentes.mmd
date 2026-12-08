@@ -1,0 +1,34 @@
+flowchart LR
+    subgraph Cliente["Capa de Presentación (Navegador LAN)"]
+        UI["SPA React 19 + TypeScript + Vite\n(Vistas por Rol, SatFirmaModal, ToastProvider)"]
+        HTTP["Cliente HTTP Central\n(api.ts · JWT Bearer · X-Refreshed-Token)"]
+        UI --> HTTP
+    end
+
+    subgraph Backend["Servidor de Aplicación — ADS_Api_Back (FastAPI :8000)"]
+        CORS["Middleware CORS LAN +\nRenovación Condicionada JWT"]
+        MOD_USR["Módulo usuarios_accesos\n(Auth, RBAC, Diccionario, Auditoría)"]
+        MOD_OBR["Módulo obras_contratos\n(Obras, Contratos, Pólizas, Catálogo,\nDashboard, Expediente, Finiquito)"]
+        MOD_BIT["Módulo bitacora_expediente\n(Bitácora Multifirma, Reportes Diarios,\nIncidentes, Calidad)"]
+        MOD_EST["Módulo estimaciones\n(Borradores, Carátula, Dictamen,\nCFDI, Pagos, Excel)"]
+        SEC["Core Security & SatClient\n(bcrypt 12r, JWT, httpx)"]
+        STO["Core Storage\n(Validación <=25 MB, UUID, FileResponse)"]
+
+        CORS --> MOD_USR & MOD_OBR & MOD_BIT & MOD_EST
+        MOD_USR & MOD_OBR & MOD_BIT & MOD_EST --> SEC
+        MOD_OBR & MOD_BIT & MOD_EST --> STO
+    end
+
+    subgraph Externo["Microservicio Simulado (:8002)"]
+        SAT["sat_mock_api (FastAPI)\nPOST /api/sat/firmar · GET /health"]
+    end
+
+    subgraph Persistencia["Capa de Datos y Archivos"]
+        DB[("PostgreSQL 16 (3NF)\n36 Tablas · ORM SQLModel")]
+        FS[("Almacenamiento Local\n./uploads/ y ./backups/")]
+    end
+
+    HTTP -- "HTTP/HTTPS REST JSON\n& multipart/form-data" --> CORS
+    SEC -- "HTTP POST /api/sat/firmar\n(RFC + cadena_original)" --> SAT
+    MOD_USR & MOD_OBR & MOD_BIT & MOD_EST -- "Consultas ORM (SQL/TCP 5432)" --> DB
+    STO -- "Lectura / Escritura segura" --> FS

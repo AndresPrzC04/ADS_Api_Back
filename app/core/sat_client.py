@@ -1,3 +1,17 @@
+"""Cliente y contrato abstracto de integración con el servicio externo de firma electrónica (SAT).
+
+Contexto del módulo:
+    Desacopla la lógica de negocio del proveedor HTTP de sellado digital siguiendo los
+    principios OCP y DIP (Inversión de Dependencias), permitiendo intercambiar el simulador
+    local (`sat_mock_api`) por un proveedor real de e.firma sin modificar los servicios.
+
+Clases y funciones contenidas:
+    - `FirmaExternaProvider` (`Protocol`): Interfaz abstracta que define el contrato de
+      sellado digital (`solicitar_firma`).
+    - `SatHttpClient`: Implementación concreta vía `httpx` contra `POST /api/sat/firmar`.
+    - `solicitar_firma_externa`: Fachada que delega en el proveedor por defecto o inyectado.
+"""
+
 import os
 from typing import Any, Optional, Protocol, runtime_checkable
 from dotenv import load_dotenv
@@ -14,7 +28,12 @@ def _obtener_sat_api_url() -> str:
 
 @runtime_checkable
 class FirmaExternaProvider(Protocol):
-    """Contrato abstracto (DIP/OCP) para proveedores externos de firma electrónica."""
+    """Contrato abstracto (DIP/OCP) para proveedores externos de firma electrónica.
+
+    Cualquier implementación concreta debe exponer `solicitar_firma` recibiendo el RFC del
+    firmante, la cadena original y la referencia de la entidad, devolviendo el sello digital
+    SHA-256 o lanzando `HTTPException(502)` ante fallos de disponibilidad o rechazo.
+    """
 
     def solicitar_firma(
         self,
@@ -23,7 +42,17 @@ class FirmaExternaProvider(Protocol):
         entidad: str,
         id_referencia: int,
     ) -> str:
-        """Solicita y retorna un sello digital válido para la cadena original indicada."""
+        """Método abstracto: solicita y retorna un sello digital válido para la cadena original.
+
+        Args:
+            rfc: RFC válido (12 o 13 caracteres) del usuario firmante.
+            cadena_original: Cadena canónica que representa el contenido inmutable a sellar.
+            entidad: Nombre de la entidad firmada (ej. `BITACORA_NOTA`, `ESTIMACION`, `FINIQUITO`).
+            id_referencia: Identificador numérico del registro firmado.
+
+        Returns:
+            Cadena hexadecimal correspondiente al sello digital emitido por el proveedor.
+        """
         ...
 
 

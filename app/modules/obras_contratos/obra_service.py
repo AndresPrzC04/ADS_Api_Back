@@ -1,3 +1,15 @@
+"""Servicios de padrón de contratistas, obras públicas, contratos, anticipos y pólizas.
+
+Contexto del módulo:
+    Gestiona el ciclo inicial y contractual de las obras (`RF-ADM-04`, `RF-ADM-06`),
+    aplicando el congelamiento de línea base tras la Nota #1 de Apertura, filtrado por rol
+    y búsqueda paramétrica, así como la administración de empresas contratistas.
+
+Clases contenidas:
+    - `ContratistaService`: Alta, consulta paginada y baja lógica de contratistas.
+    - `ObraContratoService`: CRUD de obras, contratos, anticipos por ejercicio fiscal y pólizas.
+"""
+
 from datetime import date
 from decimal import Decimal
 from typing import List, Optional

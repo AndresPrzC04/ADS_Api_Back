@@ -1,3 +1,16 @@
+"""Utilidades compartidas de dominio para estatus, redondeo financiero y validaciones transversales.
+
+Contexto del módulo:
+    Centraliza reglas reutilizadas por múltiples módulos de negocio (principio DRY) para
+    evitar duplicación en consultas a `Cat_Estatus`, redondeo monetario/porcentual, control
+    de precisión decimal y validaciones de estado de obra y pruebas de calidad.
+
+Acciones principales:
+    - `redondear_2` y `validar_max_dos_decimales`: Control estricto de precisión numérica.
+    - `obtener_estatus_por_clave` y `obtener_estatus_id`: Búsqueda segura en `Cat_Estatus`.
+    - Validación de obra en ejecución y detección de ensayos de laboratorio rechazados.
+"""
+
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 from fastapi import HTTPException, status

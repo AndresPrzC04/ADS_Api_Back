@@ -1,3 +1,16 @@
+"""Servicio de dictamen técnico del Supervisor, plazos de 15 días y autorización de pago.
+
+Contexto del módulo:
+    Gestiona el flujo de revisión de estimaciones (`RF-SUP-01`, `RF-SUP-06`, `RF-RES-03`):
+    dictamen `APROBADA`/`RECHAZADA` con firma electrónica SAT, candado estricto `HTTP 409`
+    cuando el avance financiero excede el físico real, alertas de plazo (10-14 y 15+ días)
+    y autorización de pago por parte del Residente.
+
+Clases contenidas:
+    - `RevisionEstimacionService`: `dictaminar_estimacion`, `autorizar_pago_residente`,
+      `consultar_por_estimacion` y `consultar_alertas_plazo_15_dias`.
+"""
+
 from datetime import date
 from decimal import Decimal
 from typing import List

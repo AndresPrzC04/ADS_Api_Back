@@ -1,0 +1,48 @@
+sequenceDiagram
+    actor Res as Residente
+    participant UI as CierreObraPanel + SatFirmaModal
+    participant ObrasR as ObrasRouter / DirectivoFiniquitoService
+    participant BitR as BitacoraRouter / BitacoraService
+    participant Sec as Security / FirmaExternaProvider
+    participant SAT as sat_mock_api (:8002)
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Note over Res,ORM: Fase 1 — Emisión de Recepción Física y Finiquito (RF-RES-05)
+    Res->>UI: Solicita Finiquito e ingresa correo + contraseña en SatFirmaModal
+    UI->>ObrasR: POST /api/v1/obras-contratos/obras/{id}/finiquito (skipAuthRedirect=true)
+    ObrasR->>ORM: Consultar Obra y Contrato asociado
+    alt La obra no tiene contrato registrado
+        ObrasR-->>UI: HTTP 400 Bad Request
+    else Contrato encontrado
+        ObrasR->>Sec: revalidar_credenciales_y_firmar_sat(entidad="FINIQUITO_OBRA")
+        alt Credenciales inválidas
+            Sec-->>UI: HTTP 401 (error inline en SatFirmaModal sin cerrar sesión)
+        else Credenciales válidas
+            Sec->>SAT: POST /api/sat/firmar (rfc, cadena_original, FINIQUITO_OBRA)
+            alt Simulador SAT no disponible o rechaza RFC
+                SAT-->>Sec: Error de red / HTTP 422
+                Sec-->>UI: HTTP 502 Bad Gateway (aborta finiquito)
+            else Sello SHA-256 emitido
+                SAT-->>Sec: HTTP 200 (sello_digital)
+                Sec-->>ObrasR: sello_digital
+                ObrasR->>ORM: Verificar nota AVISO_TERMINACION firmada con >= 6 fotos en Evidencia_Adjunta
+                ObrasR->>ORM: Verificar que 100% de Estimaciones existan en Estimaciones_Pagadas
+                alt Falta AVISO_TERMINACION (>= 6 fotos) o hay estimaciones sin liquidar
+                    ObrasR-->>UI: HTTP 400 Bad Request (Precondición RF-RES-05 incumplida)
+                else Todas las precondiciones cumplidas
+                    ObrasR->>ORM: Consolidar montos, actualizar Obra=FINIQUITADA, Contrato=FINIQUITADO y Auditoria_Logs
+                    ObrasR-->>UI: HTTP 200 (ActaFiniquitoResumen + sello_digital_residente)
+                    UI-->>Res: Muestra resumen financiero de cierre y sello digital
+                end
+            end
+        end
+    end
+
+    Note over Res,ORM: Fase 2 — Nota de CIERRE y Congelamiento Irreversible de Bitácora (RF-RES-01)
+    Res->>UI: Crea y firma nota CIERRE en Bitácora
+    UI->>BitR: POST /bitacora-expediente/notas (CIERRE) y PATCH /notas/{id}/firmar
+    BitR->>Sec: Revalidar credenciales y solicitar sello SHA-256 al SAT
+    Sec->>SAT: POST /api/sat/firmar (BITACORA_NOTA)
+    SAT-->>Sec: HTTP 200 (sello_digital)
+    BitR->>ORM: Persistir firma en Bitacora_Notas_Firmas, marcar firmada=True y auditar
+    BitR-->>UI: HTTP 200 (Bitácora congelada, futuras altas o ediciones devuelven HTTP 403)

@@ -1,3 +1,14 @@
+"""Servicio de exportación en memoria de estimaciones a libros Excel (`.xlsx`) con fórmulas.
+
+Contexto del módulo:
+    Genera en el servidor mediante `openpyxl` el archivo oficial descargable de cada
+    estimación (`RF-SUPT-03`) estructurado en dos hojas (`Caratula de estimacion` y
+    `Hoja Portada`) con fórmulas dinámicas de subtotales, amortización, IVA, retenciones y neto.
+
+Clases contenidas:
+    - `ExportacionEstimacionService`: Expone `generar_xlsx_caratula`.
+"""
+
 from datetime import date
 from io import BytesIO
 from typing import Optional, Tuple

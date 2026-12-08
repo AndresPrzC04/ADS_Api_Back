@@ -1,3 +1,16 @@
+"""Servicio de creación, subsanación, cálculo de carátula y envío a revisión de estimaciones.
+
+Contexto del módulo:
+    Implementa el núcleo operativo de `RF-SUPT-03`, `RF-SUPT-06` y `RF-SUPT-07`: gestión
+    de borradores por tipo de estimación, validación de no traslape de periodos y saldos
+    acumulados por concepto, cálculo de IVA/SFP/amortización/retención opcional, respaldo
+    de reporte diario firmado y verificación del candado presupuestal físico >= financiero.
+
+Clases contenidas:
+    - `EstimacionService`: Ciclo de vida de borradores, subsanaciones, carátula oficial,
+      envío a revisión y delegación de exportación a Excel.
+"""
+
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from io import BytesIO
@@ -15,6 +28,7 @@ from app.models_base import (
     BitacoraNotas,
     CatConceptosMaestro,
     CatEstatus,
+    CatTipoConcepto,
     CatTipoEstimacion,
     CatTipoNotaBitacora,
     CatTipoPoliza,
@@ -87,9 +101,12 @@ class EstimacionService:
         session: Session,
         id_obra: int,
         detalles_in: List[models.EstimacionDetalleCreate],
+        id_tipo_estimacion: Optional[int] = None,
+        clave_tipo_estimacion: Optional[str] = None,
         id_estimacion_excluir: Optional[int] = None,
     ) -> Decimal:
         id_rech = EstimacionService._obtener_estatus_id(session, "ESTIMACION", "RECHAZADA")
+        clave_est = (clave_tipo_estimacion or "").strip().upper()
         vistos: set[int] = set()
         monto_bruto_calc = Decimal("0.00")
 
@@ -107,6 +124,53 @@ class EstimacionService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Concepto de obra ID {item.id_obra_concepto} no encontrado en la obra.",
                 )
+
+            # RN-SUPT-03.8: Correspondencia estricta entre tipo de estimación y tipo de concepto
+            tipo_conc = session.get(CatTipoConcepto, oc.id_tipo_concepto)
+            clave_conc = (
+                tipo_conc.clave.strip().upper()
+                if tipo_conc
+                else ("EXTRAORDINARIO" if oc.dictamen_apu_url else "ORDINARIO")
+            )
+            es_extraordinario = clave_conc == "EXTRAORDINARIO" or bool(oc.dictamen_apu_url)
+            maestro = session.get(CatConceptosMaestro, oc.id_concepto_maestro)
+            etiqueta_conc = maestro.clave_concepto if maestro else f"ID {oc.id_obra_concepto}"
+
+            if clave_est in {"ORDINARIA", "ORDINARIO"}:
+                if es_extraordinario:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"RN-SUPT-03.8: Una estimación ORDINARIA solo puede incluir conceptos ordinarios "
+                            f"(concepto '{etiqueta_conc}' es EXTRAORDINARIO)."
+                        ),
+                    )
+            elif clave_est == "CANTIDADES_ADICIONALES":
+                if es_extraordinario:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"RN-SUPT-03.8: Una estimación de CANTIDADES_ADICIONALES no puede incluir "
+                            f"conceptos extraordinarios ('{etiqueta_conc}')."
+                        ),
+                    )
+                if oc.cantidad_adicional_autorizada <= Decimal("0.00") and clave_conc != "ADICIONAL":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"RN-SUPT-03.8: El concepto '{etiqueta_conc}' no cuenta con cantidades "
+                            "adicionales autorizadas por el Residente para estimarse como CANTIDADES_ADICIONALES."
+                        ),
+                    )
+            elif clave_est in {"EXTRAORDINARIA", "EXTRAORDINARIO"}:
+                if not es_extraordinario:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"RN-SUPT-03.8: Una estimación EXTRAORDINARIA solo puede incluir conceptos "
+                            f"extraordinarios autorizados con APU (concepto '{etiqueta_conc}' es ORDINARIO)."
+                        ),
+                    )
 
             stmt_prev = (
                 select(EstimacionDetalles)
@@ -127,6 +191,39 @@ class EstimacionService:
                 (p.cantidad_estimada for p in previos), Decimal("0.00")
             )
             tope_cantidad = oc.cantidad_presupuestada + oc.cantidad_adicional_autorizada
+
+            if id_tipo_estimacion is not None and clave_est in {
+                "ORDINARIA",
+                "ORDINARIO",
+                "CANTIDADES_ADICIONALES",
+            }:
+                stmt_prev_tipo = stmt_prev.where(
+                    Estimaciones.id_tipo_estimacion == id_tipo_estimacion
+                )
+                previos_tipo = list(session.exec(stmt_prev_tipo).all())
+                acum_tipo = sum(
+                    (p.cantidad_estimada for p in previos_tipo), Decimal("0.00")
+                )
+                if clave_est in {"ORDINARIA", "ORDINARIO"}:
+                    if (acum_tipo + item.cantidad_estimada) > oc.cantidad_presupuestada:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"RN-SUPT-03.8: Volumen ordinario excedido para '{etiqueta_conc}': "
+                                f"acumulado ordinario ({acum_tipo}) + estimado ({item.cantidad_estimada}) "
+                                f"supera la cantidad presupuestada ordinaria ({oc.cantidad_presupuestada})."
+                            ),
+                        )
+                elif clave_est == "CANTIDADES_ADICIONALES" and oc.cantidad_adicional_autorizada > Decimal("0.00"):
+                    if (acum_tipo + item.cantidad_estimada) > oc.cantidad_adicional_autorizada:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"RN-SUPT-03.8: Volumen adicional excedido para '{etiqueta_conc}': "
+                                f"acumulado adicional ({acum_tipo}) + estimado ({item.cantidad_estimada}) "
+                                f"supera la cantidad adicional autorizada ({oc.cantidad_adicional_autorizada})."
+                            ),
+                        )
 
             if (acumulado_anterior + item.cantidad_estimada) > tope_cantidad:
                 raise HTTPException(
@@ -322,11 +419,19 @@ class EstimacionService:
                 detail="La fecha fin del periodo no puede ser menor a la de inicio.",
             )
 
+        tipo_est = session.get(CatTipoEstimacion, estimacion_in.id_tipo_estimacion)
+        if not tipo_est or not tipo_est.activo:
+            raise HTTPException(
+                status_code=404, detail="Tipo de estimación no encontrado o inactivo."
+            )
+
         if estimacion_in.detalles:
             monto_bruto_base = EstimacionService._validar_y_calcular_detalles(
                 session=session,
                 id_obra=obra.id_obra,
                 detalles_in=estimacion_in.detalles,
+                id_tipo_estimacion=tipo_est.id_tipo_estimacion,
+                clave_tipo_estimacion=tipo_est.clave,
             )
         elif estimacion_in.monto_bruto is not None:
             monto_bruto_base = estimacion_in.monto_bruto
@@ -366,12 +471,6 @@ class EstimacionService:
                 retencion_atraso=estimacion_in.retencion_atraso,
             )
         )
-
-        tipo_est = session.get(CatTipoEstimacion, estimacion_in.id_tipo_estimacion)
-        if not tipo_est or not tipo_est.activo:
-            raise HTTPException(
-                status_code=404, detail="Tipo de estimación no encontrado o inactivo."
-            )
 
         duplicado_num = session.exec(
             select(Estimaciones).where(
@@ -540,10 +639,13 @@ class EstimacionService:
         nuevo_bruto = est.monto_bruto
         if est_in.detalles is not None:
             if est_in.detalles:
+                tipo_est_corr = session.get(CatTipoEstimacion, est.id_tipo_estimacion)
                 nuevo_bruto = EstimacionService._validar_y_calcular_detalles(
                     session=session,
                     id_obra=est.id_obra,
                     detalles_in=est_in.detalles,
+                    id_tipo_estimacion=est.id_tipo_estimacion,
+                    clave_tipo_estimacion=tipo_est_corr.clave if tipo_est_corr else None,
                     id_estimacion_excluir=est.id_estimacion,
                 )
             elif est_in.monto_bruto is not None:

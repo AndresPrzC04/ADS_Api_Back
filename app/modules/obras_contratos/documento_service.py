@@ -1,3 +1,15 @@
+"""Servicio del expediente documental consolidado y repositorio previo al inicio de obra.
+
+Contexto del módulo:
+    Centraliza el inventario de archivos vinculados a una obra (`RF-ADM-07`), su descarga
+    autenticada y auditada desde `uploads/`, y la gestión flexible del repositorio previo al
+    inicio en 3 bloques (`RF-ADM-08`: Planeación, Contratación e Inicio Operativo).
+
+Clases contenidas:
+    - `DocumentosObraService`: Lista documentos consolidados, resuelve descargas seguras y
+      administra el checklist de documentos previos (`Obra_Documentos_Previos`).
+"""
+
 from datetime import datetime, time, timezone
 from decimal import Decimal
 from pathlib import Path

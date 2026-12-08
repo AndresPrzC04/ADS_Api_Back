@@ -1,3 +1,24 @@
+"""Modelos ORM SQLModel del esquema relacional en Tercera Forma Normal (36 tablas).
+
+Contexto del módulo:
+    Define la totalidad de tablas persistidas en PostgreSQL sincronizadas con `Obras_db.sql`.
+    Al importarse desde `app.main` o `app.core.database`, registra los metadatos en
+    `SQLModel.metadata`.
+
+Grupos de clases ORM contenidas:
+    - Catálogos Maestros Institucionales (15 tablas): `RolUsuario`, `CatEstatus`,
+      `CatUnidadesMedida`, `CatPartidas`, `CatSubpartidas`, `CatTipoConcepto`,
+      `CatConceptosMaestro`, `CatTipoEstimacion`, `CatTipoPoliza`, `CatTipoNotaBitacora`,
+      `CatTipoEnsayo`, `CatTipoDocumentoPrevio`, `TipoAccion`, `Contratistas`,
+      `CatCorreosAutorizados`.
+    - Tablas Operativas y de Auditoría (21 tablas): `Usuarios`, `Obras`,
+      `ObrasAsignaciones`, `Contratos`, `ContratoAnticipos`, `Polizas`, `ObraConceptos`,
+      `Estimaciones`, `EstimacionDetalles`, `RevisionEstimaciones`, `FacturacionEstimacion`,
+      `EstimacionesPagadas`, `ReporteDiarioSupervision`, `ReporteIncidentes`,
+      `AvancesFisicos`, `BitacoraNotas`, `BitacoraNotasFirmas`, `EvidenciaAdjunta`,
+      `ControlCalidadPruebas`, `AuditoriaLogs`, `ObraDocumentosPrevios`.
+"""
+
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
@@ -6,6 +27,7 @@ from sqlmodel import Field, Relationship, SQLModel
 
 
 def utc_now() -> datetime:
+    """Retorna la fecha y hora actual en zona horaria UTC para marcas de tiempo por defecto."""
     return datetime.now(timezone.utc)
 
 

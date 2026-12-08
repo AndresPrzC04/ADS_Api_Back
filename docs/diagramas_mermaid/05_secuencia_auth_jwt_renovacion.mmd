@@ -1,0 +1,37 @@
+sequenceDiagram
+    actor Usuario
+    participant UI as Cliente React (api.ts)
+    participant MW as Middleware JWT / CORS
+    participant Router as UsuariosRouter
+    participant Svc as AuthService / Security
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Usuario->>UI: Ingresa correo y contraseña
+    UI->>Router: POST /api/v1/usuarios-accesos/login
+    Router->>Svc: autenticar_usuario(correo, password)
+    Svc->>ORM: Consultar Usuarios por correo
+    ORM-->>Svc: Registro usuario + password_hash + activo
+    alt Credenciales inválidas o usuario suspendido
+        Svc-->>UI: HTTP 401 / 403 (Detalle de error)
+        UI-->>Usuario: Muestra mensaje inline sin iniciar sesión
+    else Credenciales válidas y cuenta activa
+        Svc->>Svc: Verificar bcrypt (12 rondas) y emitir JWT
+        Svc-->>UI: HTTP 200 (access_token, perfil, rol)
+        UI-->>Usuario: Redirige al panel de su rol
+    end
+
+    Note over UI,ORM: Petición posterior de escritura (POST / PATCH / DELETE)
+    UI->>MW: Petición con Authorization: Bearer <JWT>
+    MW->>ORM: Validar usuario.activo (get_current_user)
+    alt Token expirado o cuenta suspendida
+        MW-->>UI: HTTP 401 Unauthorized
+        UI-->>Usuario: Limpia token y redirige a LoginPage
+    else Sesión válida
+        MW->>Router: Delegar operación de negocio
+        Router-->>MW: Respuesta HTTP 2xx
+        opt Escritura exitosa y vigencia restante < 10 min
+            MW->>Svc: Generar nuevo JWT en memoria
+            MW-->>UI: HTTP 2xx + Header X-Refreshed-Token
+            UI->>UI: Actualizar JWT en sessionStorage
+        end
+    end

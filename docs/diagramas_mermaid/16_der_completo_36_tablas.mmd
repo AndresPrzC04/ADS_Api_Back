@@ -1,0 +1,429 @@
+erDiagram
+    %% =========================================================================
+    %% DER COMPLETO - SISTEMA ADMINISTRADOR DE OBRAS PUBLICAS (PostgreSQL 3NF)
+    %% Generado 100% desde Obras_db.sql (36 tablas, columnas y llaves reales)
+    %% =========================================================================
+
+    %% --- Relaciones: Identidad, Contratistas y Correos ---
+    ROL_USUARIO ||--o{ USUARIOS : "asigna"
+    ROL_USUARIO |o--o{ CAT_TIPO_NOTA_BITACORA : "exclusivo_de"
+    CONTRATISTAS |o--o{ CAT_CORREOS_AUTORIZADOS : "autoriza"
+    CONTRATISTAS ||--o{ CONTRATOS : "suscribe"
+
+    %% --- Relaciones: Obras, Contratos, Polizas y Expediente Previo ---
+    CAT_ESTATUS ||--o{ OBRAS : "define_estado"
+    CAT_ESTATUS ||--o{ CONTRATOS : "define_estado"
+    OBRAS ||--o{ OBRAS_ASIGNACIONES : "vincula"
+    USUARIOS ||--o{ OBRAS_ASIGNACIONES : "participa"
+    OBRAS ||--o| CONTRATOS : "formaliza_1a1"
+    CONTRATOS ||--o{ CONTRATO_ANTICIPOS : "desglosa"
+    CONTRATOS ||--o{ POLIZAS : "garantiza"
+    CAT_TIPO_POLIZA ||--o{ POLIZAS : "clasifica"
+    OBRAS ||--o{ OBRA_DOCUMENTOS_PREVIOS : "integra"
+    CAT_TIPO_DOCUMENTO_PREVIO ||--o{ OBRA_DOCUMENTOS_PREVIOS : "tipifica"
+    USUARIOS ||--o{ OBRA_DOCUMENTOS_PREVIOS : "carga"
+
+    %% --- Relaciones: Auditoria ---
+    OBRAS |o--o{ AUDITORIA_LOGS : "referencia"
+    USUARIOS ||--o{ AUDITORIA_LOGS : "ejecuta"
+    TIPO_ACCION ||--o{ AUDITORIA_LOGS : "describe"
+
+    %% --- Relaciones: Catalogo de Conceptos ---
+    CAT_PARTIDAS ||--o{ CAT_SUBPARTIDAS : "agrupa"
+    CAT_SUBPARTIDAS ||--o{ CAT_CONCEPTOS_MAESTRO : "clasifica"
+    CAT_UNIDADES_MEDIDA ||--o{ CAT_CONCEPTOS_MAESTRO : "mide"
+    CAT_CONCEPTOS_MAESTRO ||--o{ OBRA_CONCEPTOS : "instancia"
+    CAT_TIPO_CONCEPTO ||--o{ OBRA_CONCEPTOS : "tipifica"
+    OBRAS ||--o{ OBRA_CONCEPTOS : "presupuesta"
+
+    %% --- Relaciones: Estimaciones, Revision, CFDI y Pagos ---
+    OBRAS ||--o{ ESTIMACIONES : "registra"
+    USUARIOS ||--o{ ESTIMACIONES : "elabora_supt"
+    CAT_TIPO_ESTIMACION ||--o{ ESTIMACIONES : "tipifica"
+    CAT_ESTATUS ||--o{ ESTIMACIONES : "define_estado"
+    ESTIMACIONES ||--|{ ESTIMACION_DETALLES : "contiene"
+    OBRA_CONCEPTOS ||--o{ ESTIMACION_DETALLES : "estima"
+    ESTIMACIONES ||--o{ REVISION_ESTIMACIONES : "dictamina"
+    USUARIOS ||--o{ REVISION_ESTIMACIONES : "revisa_sup"
+    CAT_ESTATUS ||--o{ REVISION_ESTIMACIONES : "define_dictamen"
+    ESTIMACIONES ||--o| FACTURACION_ESTIMACION : "factura_1a1"
+    ESTIMACIONES ||--o| ESTIMACIONES_PAGADAS : "liquida_1a1"
+    CAT_ESTATUS ||--o{ ESTIMACIONES_PAGADAS : "define_pago"
+
+    %% --- Relaciones: Supervision, Avances Fisicos y Calidad ---
+    OBRAS ||--o{ REPORTE_DIARIO_SUPERVISION : "supervisa"
+    USUARIOS ||--o{ REPORTE_DIARIO_SUPERVISION : "reporta_sup"
+    CAT_ESTATUS ||--o{ REPORTE_DIARIO_SUPERVISION : "define_estado"
+    REPORTE_DIARIO_SUPERVISION ||--o{ REPORTE_INCIDENTES : "reporta"
+    CAT_ESTATUS ||--o{ REPORTE_INCIDENTES : "define_semaforo"
+    OBRAS ||--o{ AVANCES_FISICOS : "registra_corte"
+    REPORTE_DIARIO_SUPERVISION |o--o{ AVANCES_FISICOS : "origina"
+    OBRA_CONCEPTOS ||--o{ CONTROL_CALIDAD_PRUEBAS : "ensaya"
+    CAT_TIPO_ENSAYO ||--o{ CONTROL_CALIDAD_PRUEBAS : "tipifica"
+    CAT_ESTATUS ||--o{ CONTROL_CALIDAD_PRUEBAS : "define_dictamen"
+
+    %% --- Relaciones: Bitacora Multifirma y Evidencias ---
+    OBRAS ||--o{ BITACORA_NOTAS : "documenta"
+    USUARIOS ||--o{ BITACORA_NOTAS : "redacta"
+    CAT_TIPO_NOTA_BITACORA ||--o{ BITACORA_NOTAS : "tipifica"
+    BITACORA_NOTAS ||--o{ BITACORA_NOTAS_FIRMAS : "multifirma"
+    USUARIOS ||--o{ BITACORA_NOTAS_FIRMAS : "estampa_firma"
+    BITACORA_NOTAS |o--o{ EVIDENCIA_ADJUNTA : "adjunta"
+    REPORTE_DIARIO_SUPERVISION |o--o{ EVIDENCIA_ADJUNTA : "respalda"
+
+    %% =========================================================================
+    %% BLOQUE 1: CATALOGOS MAESTROS INSTITUCIONALES (15 Tablas)
+    %% =========================================================================
+
+    ROL_USUARIO {
+        serial id_rol_usuario PK
+        varchar nombre UK "VARCHAR(50) NOT NULL"
+        varchar descripcion "VARCHAR(255)"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_ESTATUS {
+        serial id_estatus PK
+        varchar ambito UK "VARCHAR(30) UK(ambito,clave)"
+        varchar clave UK "VARCHAR(50) UK(ambito,clave)"
+        varchar nombre "VARCHAR(100) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_UNIDADES_MEDIDA {
+        serial id_unidad PK
+        varchar clave UK "VARCHAR(20) NOT NULL"
+        varchar nombre "VARCHAR(100) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_PARTIDAS {
+        serial id_partida PK
+        varchar nombre UK "VARCHAR(120) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_SUBPARTIDAS {
+        serial id_subpartida PK
+        int id_partida FK "NOT NULL UK(id_partida,nombre)"
+        varchar nombre "VARCHAR(120) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_CONCEPTO {
+        serial id_tipo_concepto PK
+        varchar clave UK "VARCHAR(30) NOT NULL"
+        varchar nombre "VARCHAR(100) NOT NULL"
+        boolean requiere_apu "DEFAULT FALSE"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_CONCEPTOS_MAESTRO {
+        serial id_concepto_maestro PK
+        int id_subpartida FK "NOT NULL"
+        int id_unidad FK "NOT NULL"
+        varchar clave_concepto UK "VARCHAR(100) NOT NULL"
+        text descripcion "NOT NULL"
+        numeric precio_referencia "NUMERIC(15,2) > 0"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_ESTIMACION {
+        serial id_tipo_estimacion PK
+        varchar clave UK "VARCHAR(40) NOT NULL"
+        varchar nombre "VARCHAR(100) NOT NULL"
+        text descripcion
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_POLIZA {
+        serial id_tipo_poliza PK
+        varchar clave UK "VARCHAR(50) NOT NULL"
+        varchar nombre "VARCHAR(100) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_NOTA_BITACORA {
+        serial id_tipo_nota PK
+        varchar clave UK "VARCHAR(50) NOT NULL"
+        varchar nombre "VARCHAR(120) NOT NULL"
+        int id_rol_exclusivo FK "NULLABLE"
+        int min_imagenes "DEFAULT 0"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_ENSAYO {
+        serial id_tipo_ensayo PK
+        varchar clave UK "VARCHAR(40) NOT NULL"
+        varchar nombre "VARCHAR(150) NOT NULL"
+        varchar norma_referencia "VARCHAR(100)"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_TIPO_DOCUMENTO_PREVIO {
+        serial id_tipo_doc PK
+        varchar clave UK "VARCHAR(60) NOT NULL"
+        varchar nombre "VARCHAR(150) NOT NULL"
+        varchar bloque "PLANEACION|CONTRATACION|INICIO_OPERATIVO"
+        boolean obligatorio_recomendado "DEFAULT TRUE"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    TIPO_ACCION {
+        serial id_accion PK
+        varchar tipo_accion "VARCHAR(100) NOT NULL"
+        varchar accion_ejecutada UK "VARCHAR(255) NOT NULL"
+        text descripcion
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CONTRATISTAS {
+        serial id_contratista PK
+        varchar rfc UK "VARCHAR(13) NOT NULL"
+        varchar razon_social "VARCHAR(255) NOT NULL"
+        varchar registro_iva "VARCHAR(100)"
+        varchar registro_cmic "VARCHAR(100)"
+        varchar registro_padron "VARCHAR(100)"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    CAT_CORREOS_AUTORIZADOS {
+        serial id_correo_autorizado PK
+        int id_contratista FK "NULLABLE"
+        varchar tipo_registro "DOMINIO|CORREO"
+        varchar valor UK "VARCHAR(150) NOT NULL"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    %% =========================================================================
+    %% BLOQUE 2: TABLAS OPERATIVAS EN 3NF ESTRICTA (21 Tablas)
+    %% =========================================================================
+
+    USUARIOS {
+        serial id_usuario PK
+        int id_rol_usuario FK "NOT NULL"
+        varchar nombre_completo "VARCHAR(255) NOT NULL"
+        varchar correo UK "VARCHAR(150) NOT NULL"
+        varchar rfc UK "12-13 chars"
+        varchar password_hash "bcrypt 12r"
+        varchar firma_electronica "VARCHAR(255)"
+        boolean activo "DEFAULT TRUE"
+    }
+
+    OBRAS {
+        serial id_obra PK
+        int id_estatus FK "NOT NULL"
+        varchar nombre_obra "VARCHAR(255) NOT NULL"
+        varchar lugar_obra "VARCHAR(255)"
+        numeric presupuesto_total "NUMERIC(15,2) > 0"
+        date fecha_inicio "NOT NULL"
+        date fecha_fin "NOT NULL >= fecha_inicio"
+    }
+
+    OBRAS_ASIGNACIONES {
+        serial id_asignacion PK
+        int id_usuario FK "NOT NULL"
+        int id_obra FK "NOT NULL"
+        date fecha_inicio_asignacion "NOT NULL"
+        date fecha_fin_asignacion "NULLABLE"
+    }
+
+    CONTRATOS {
+        serial id_contrato PK
+        int id_obra FK,UK "1a1 con Obras"
+        int id_contratista FK "NOT NULL"
+        int id_estatus FK "NOT NULL"
+        varchar numero_contrato UK "VARCHAR(100) NOT NULL"
+        date fecha_contrato
+        varchar numero_adendum "VARCHAR(100)"
+        date fecha_adendum
+        numeric monto_contrato "NUMERIC(15,2) > 0"
+        numeric monto_anticipo "NUMERIC(15,2) DEFAULT 0"
+        varchar archivo_contrato "VARCHAR(255)"
+    }
+
+    CONTRATO_ANTICIPOS {
+        serial id_anticipo PK
+        int id_contrato FK "UK(id_contrato,ejercicio_fiscal)"
+        int ejercicio_fiscal "CHECK >= 2000"
+        numeric monto_anticipo "NUMERIC(15,2) > 0"
+        numeric porcentaje_amortizacion_default "NUMERIC(5,4) 0..1"
+    }
+
+    POLIZAS {
+        serial id_poliza PK
+        int id_contrato FK "NOT NULL"
+        int id_tipo_poliza FK "NOT NULL"
+        varchar numero_poliza UK "VARCHAR(100) NOT NULL"
+        date fecha_emision
+        date fecha_vencimiento "NOT NULL"
+        varchar archivo_poliza "VARCHAR(255) NOT NULL"
+    }
+
+    OBRA_CONCEPTOS {
+        serial id_obra_concepto PK
+        int id_obra FK "UK(id_obra,id_concepto_maestro)"
+        int id_concepto_maestro FK "NOT NULL"
+        int id_tipo_concepto FK "NOT NULL"
+        numeric cantidad_presupuestada "NUMERIC(15,2) >= 0"
+        numeric cantidad_adicional_autorizada "NUMERIC(15,2) >= 0"
+        numeric precio_unitario "NUMERIC(15,2) > 0"
+        date fecha_inicio_programada
+        date fecha_fin_programada
+        varchar dictamen_apu_url "VARCHAR(255)"
+        boolean autorizado_por_residente "DEFAULT TRUE"
+    }
+
+    ESTIMACIONES {
+        serial id_estimacion PK
+        int id_obra FK "UK(obra,tipo,numero)"
+        int id_superintendente FK "NOT NULL"
+        int id_tipo_estimacion FK "NOT NULL"
+        int id_estatus FK "NOT NULL"
+        int numero_estimacion "CHECK > 0"
+        int version_subsanacion "DEFAULT 1"
+        date periodo_inicio "NOT NULL"
+        date periodo_fin "NOT NULL >= inicio"
+        date fecha_presentacion "DEFAULT CURRENT_DATE"
+        numeric monto_bruto "NUMERIC(15,2)"
+        numeric monto_amortizacion "NUMERIC(15,2)"
+        numeric iva "NUMERIC(15,2) >= 0"
+        numeric retencion_atraso "NUMERIC(15,2) >= 0"
+        numeric retencion_sfp "NUMERIC(15,2) >= 0"
+        numeric monto_neto "NUMERIC(15,2)"
+    }
+
+    ESTIMACION_DETALLES {
+        serial id_estimacion_detalle PK
+        int id_estimacion FK "UK(estimacion,obra_concepto)"
+        int id_obra_concepto FK "NOT NULL"
+        numeric cantidad_estimada "NUMERIC(15,2) > 0"
+    }
+
+    REVISION_ESTIMACIONES {
+        serial id_revision PK
+        int id_estimacion FK "UK(estimacion,version_revisada)"
+        int id_supervisor FK "NOT NULL"
+        int id_estatus_revision FK "NOT NULL"
+        int version_revisada "DEFAULT 1"
+        date fecha_recepcion "DEFAULT CURRENT_DATE"
+        date fecha_autorizacion
+        text observaciones_rechazo
+        numeric monto_autorizado_neto "NUMERIC(15,2)"
+        varchar sello_firma_supervisor "VARCHAR(255)"
+    }
+
+    FACTURACION_ESTIMACION {
+        serial id_factura PK
+        int id_estimacion FK,UK "1a1 con Estimaciones"
+        varchar folio_fiscal UK "VARCHAR(100) NOT NULL"
+        numeric monto_factura "NUMERIC(15,2) > 0"
+        varchar ruta_pdf "VARCHAR(255) NOT NULL"
+        varchar ruta_xml "VARCHAR(255) NOT NULL"
+        timestamp fecha_carga "DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    ESTIMACIONES_PAGADAS {
+        int id_estimacion PK,FK "1a1 con Estimaciones"
+        int id_estatus_pago FK "NOT NULL"
+        varchar folio_estimacion UK "VARCHAR(100) NOT NULL"
+        numeric monto_pagado "NUMERIC(15,2) > 0"
+        date fecha_pago "NOT NULL"
+    }
+
+    REPORTE_DIARIO_SUPERVISION {
+        serial id_reporte PK
+        int id_obra FK "UK(id_obra,fecha_reporte)"
+        int id_supervisor FK "NOT NULL"
+        int id_estatus_reporte FK "NOT NULL"
+        date fecha_reporte "NOT NULL"
+        text actividades_realizadas
+        varchar clima "SOLEADO|NUBLADO|LLUVIOSO|TORMENTA"
+        numeric horas_lluvia "NUMERIC(4,2) 0..24"
+        int maquinaria_cantidad "DEFAULT 0"
+        int equipo_cantidad "DEFAULT 0"
+        int personal_cantidad "DEFAULT 0"
+        numeric porcentaje_avance_reportado "NUMERIC(5,2) 0..100"
+        varchar sello_digital "VARCHAR(255)"
+        timestamp fecha_envio
+        timestamp fecha_firma
+    }
+
+    REPORTE_INCIDENTES {
+        serial id_incidente PK
+        int id_reporte FK "NOT NULL"
+        int id_estatus_incidente FK "NOT NULL"
+        text suceso "NOT NULL"
+        text accion_solucion
+    }
+
+    AVANCES_FISICOS {
+        serial id_avance PK
+        int id_obra FK "NOT NULL"
+        int id_reporte FK "NULLABLE"
+        date fecha_corte "NOT NULL"
+        numeric porcentaje_fisico "NUMERIC(5,2) 0..100"
+        numeric porcentaje_financiero_real "CHECK <= porcentaje_fisico"
+    }
+
+    BITACORA_NOTAS {
+        serial id_nota PK
+        int id_obra FK "UK(id_obra,consecutivo_nota)"
+        int id_usuario FK "NOT NULL"
+        int id_tipo_nota FK "NOT NULL"
+        int consecutivo_nota "CHECK >= 1"
+        varchar asunto "VARCHAR(255) NOT NULL"
+        text descripcion "NOT NULL"
+        timestamp fecha_registro "DEFAULT CURRENT_TIMESTAMP"
+        boolean firmada "DEFAULT FALSE"
+        varchar sello_digital "VARCHAR(255)"
+    }
+
+    BITACORA_NOTAS_FIRMAS {
+        serial id_firma PK
+        int id_nota FK "UK(id_nota,id_usuario)"
+        int id_usuario FK "NOT NULL"
+        timestamp fecha_firma "DEFAULT CURRENT_TIMESTAMP"
+        varchar sello_digital "SHA-256 SAT NOT NULL"
+    }
+
+    EVIDENCIA_ADJUNTA {
+        serial id_evidencia PK
+        int id_nota FK "XOR con id_reporte"
+        int id_reporte FK "XOR con id_nota"
+        varchar ruta_archivo "VARCHAR(255) NOT NULL"
+        varchar descripcion_pie_foto "VARCHAR(255)"
+        timestamp fecha_carga "DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    CONTROL_CALIDAD_PRUEBAS {
+        serial id_prueba PK
+        int id_obra_concepto FK "NOT NULL"
+        int id_tipo_ensayo FK "NOT NULL"
+        int id_estatus_dictamen FK "NOT NULL"
+        date fecha_muestreo "NOT NULL"
+        varchar valor_obtenido "VARCHAR(100) NOT NULL"
+        varchar url_reporte_laboratorio "VARCHAR(255) NOT NULL"
+    }
+
+    AUDITORIA_LOGS {
+        serial id_log PK
+        int id_obra FK "NULLABLE"
+        int id_usuario FK "NOT NULL"
+        int id_accion FK "NOT NULL"
+        varchar ip_origen "VARCHAR(45)"
+        timestamp fecha_inicio "DEFAULT CURRENT_TIMESTAMP"
+        timestamp fecha_cierre "DEFAULT CURRENT_TIMESTAMP"
+    }
+
+    OBRA_DOCUMENTOS_PREVIOS {
+        serial id_doc_previo PK
+        int id_obra FK "NOT NULL"
+        int id_tipo_doc FK "NOT NULL"
+        int id_usuario_carga FK "NOT NULL"
+        varchar nombre_original "VARCHAR(255) NOT NULL"
+        varchar ruta_archivo "VARCHAR(255) NOT NULL"
+        text observaciones
+        timestamp fecha_carga "DEFAULT CURRENT_TIMESTAMP"
+        boolean activo "DEFAULT TRUE"
+    }

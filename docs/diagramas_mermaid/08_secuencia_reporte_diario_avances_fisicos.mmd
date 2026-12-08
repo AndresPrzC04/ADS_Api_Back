@@ -1,0 +1,32 @@
+sequenceDiagram
+    actor Sup as Supervisor
+    participant UI as BitacoraPage / Reportes
+    participant Router as BitacoraRouter
+    participant Svc as SupervisionCalidadService
+    participant SAT as FirmaExternaProvider (sat_mock_api)
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Sup->>UI: Captura parcial y clic en "Guardar borrador"
+    UI->>Router: POST / PATCH /bitacora-expediente/reportes-diarios
+    Router->>Svc: guardar_borrador_reporte(datos)
+    Svc->>ORM: Persistir en estado BORRADOR (permite agregar/quitar fotos)
+    Svc-->>UI: HTTP 201 / 200 (BORRADOR)
+
+    Sup->>UI: Adjunta >= 5 fotografías, captura avance (máx. 2 decimales) y envía
+    UI->>Router: PATCH /reportes-diarios/{id}/enviar
+    Router->>Svc: enviar_reporte_diario(id_reporte)
+    Svc->>ORM: Verificar >= 5 fotos en Evidencia_Adjunta y último Avances_Fisicos
+    alt Menos de 5 fotos, > 2 decimales o avance < último corte oficial
+        Svc-->>UI: HTTP 400 Bad Request (Bloqueo de consistencia)
+    else Validación correcta
+        Svc->>ORM: Cambiar estado a ENVIADO (editable antes de firma)
+        Svc-->>UI: HTTP 200 (ENVIADO)
+    end
+
+    Sup->>UI: Confirma firma en SatFirmaModal
+    UI->>Router: PATCH /reportes-diarios/{id}/firmar (credenciales)
+    Router->>Svc: firmar_reporte_diario(id_reporte, credenciales)
+    Svc->>SAT: POST /api/sat/firmar
+    SAT-->>Svc: sello_digital SHA-256
+    Svc->>ORM: Cambiar a FIRMADO (inmutable), insertar corte en Avances_Fisicos y auditar
+    Svc-->>UI: HTTP 200 (FIRMADO + nuevo Avance Físico oficial)

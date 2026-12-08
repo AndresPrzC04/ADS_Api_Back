@@ -1,3 +1,19 @@
+"""Esquemas Pydantic/SQLModel de entrada y salida para el módulo `obras_contratos`.
+
+Contexto del módulo:
+    Define los contratos de datos para empresas contratistas, obras públicas, contratos,
+    anticipos, pólizas, catálogo maestro y de obra, importación Excel, expediente documental,
+    repositorio previo al inicio, tablero directivo, alertas, reportes gerenciales y finiquito.
+
+Grupos de clases contenidas:
+    - Contratistas y obras: `Contratista*`, `Obra*`, `Contrato*`, `Poliza*`.
+    - Catálogo y presupuesto: `ConceptoMaestro*`, `ConceptoCatalogo*`,
+      `ConceptoExtraordinarioInyeccion`, `ImportacionExcelObraPublic`, `ResumenPresupuestoObraPublic`.
+    - Expediente y directivo: `DocumentoObraPublic`, `ObraDocumentoPrevio*`, `DashboardObraItem`,
+      `ActividadCriticaItem`, `AlertaInternaPublic`, `ReporteGerencialFinanciero`, `FiniquitoSolicitud`,
+      `ActaFiniquitoResumen`.
+"""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
@@ -227,6 +243,7 @@ class ConceptoCatalogoPublic(SQLModel):
     id_concepto_maestro: int
     id_obra: int
     id_tipo_concepto: int
+    clave_tipo_concepto: Optional[str] = None
     id_unidad: int
     id_subpartida: int
     partida: str

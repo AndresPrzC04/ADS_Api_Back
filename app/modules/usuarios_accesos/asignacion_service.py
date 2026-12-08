@@ -1,3 +1,16 @@
+"""Servicio de asignación operativa de personal a obras, vacantes y relevos (`RF-ADM-03`).
+
+Contexto del módulo:
+    Controla la vinculación entre usuarios operativos (Residente, Supervisor y Superintendente)
+    y proyectos, garantizando cardinalidad única por rol activo en cada obra, activación
+    automática a `EN_EJECUCION` al completarse la tríada y transición a
+    `ALERTA_VACANTE_OPERATIVA` ante desvinculaciones.
+
+Clases contenidas:
+    - `AsignacionObraService`: Expone `evaluar_activacion_obra`, `asignar_usuario_a_obra`,
+      `desvincular_usuario_de_obra`, `ejecutar_relevo_operativo` y `listar_asignaciones_por_obra`.
+"""
+
 from datetime import date
 from typing import List
 from fastapi import HTTPException, status

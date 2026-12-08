@@ -1,0 +1,28 @@
+# Unidad systemd de producción para ADS_Api_Back (Gunicorn + UvicornWorker)
+# Ubicación sugerida: /etc/systemd/system/ads-backend.service
+
+[Unit]
+Description=ADS - API Backend de Administración y Control de Obras Públicas
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=notify
+User=adsapp
+Group=adsapp
+WorkingDirectory=/opt/ads/ADS_Api_Back
+EnvironmentFile=/opt/ads/ADS_Api_Back/.env
+ExecStart=/opt/ads/ADS_Api_Back/venv/bin/gunicorn app.main:app \
+    -k uvicorn.workers.UvicornWorker \
+    --workers 4 \
+    --bind 127.0.0.1:8000 \
+    --timeout 60 \
+    --access-logfile - \
+    --error-logfile -
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

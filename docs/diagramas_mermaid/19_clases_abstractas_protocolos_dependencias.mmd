@@ -1,0 +1,116 @@
+classDiagram
+    %% =========================================================================
+    %% DIAGRAMA DE CLASES ABSTRACTAS, PROTOCOLOS, METODOS ABSTRACTOS Y DEPENDENCIAS
+    %% Sincronizado con app/core/sat_client.py, dependencies.py, openapi_responses.py y models_base.py
+    %% =========================================================================
+
+    class Protocol {
+        <<abstract>>
+        +__subclasshook__()*
+    }
+
+    class FirmaExternaProvider {
+        <<interface>>
+        +solicitar_firma(rfc: str, cadena_original: str, entidad: str, id_referencia: int) str*
+    }
+
+    class SatHttpClient {
+        -base_url: Optional~str~
+        -timeout: float
+        -_resolver_url() str
+        +solicitar_firma(rfc: str, cadena_original: str, entidad: str, id_referencia: int) str
+    }
+
+    class ProveedorEfirmaReal {
+        <<extensión futura OCP>>
+        +solicitar_firma(rfc: str, cadena_original: str, entidad: str, id_referencia: int) str
+    }
+
+    class BaseModel {
+        <<abstract>>
+        +model_validate(obj)*
+        +model_dump()*
+    }
+
+    class SQLModel {
+        <<abstract>>
+        +__tablename__: str
+        +model_dump()*
+    }
+
+    class ErrorResponse {
+        +detail: str
+    }
+
+    class EntidadesORM_36Tablas {
+        <<paquete models_base.py>>
+        +Usuarios
+        +Obras
+        +Contratos
+        +ObraConceptos
+        +Estimaciones
+        +BitacoraNotas
+    }
+
+    class EsquemasDTO {
+        <<paquete modules/*/models.py>>
+        +Create / Update / Public
+    }
+
+    class OAuth2PasswordBearer {
+        +tokenUrl: str
+        +__call__(request: Request) str
+    }
+
+    class RequerirRoles {
+        -roles_permitidos: list~str~
+        +__init__(roles_permitidos: list~str~)
+        +__call__(current_user: Usuarios) Usuarios
+    }
+
+    class DependenciasFastAPI {
+        <<módulo app/core/dependencies.py>>
+        +get_session() Generator~Session~
+        +get_current_user(request, token, session) Usuarios
+        +verificar_participacion_en_obra(id_obra, session, current_user) Usuarios
+    }
+
+    class RoutersFastAPI {
+        <<4 routers /api/v1>>
+        +UsuariosRouter (32 rutas)
+        +ObrasRouter (41 rutas)
+        +EstimacionesRouter (16 rutas)
+        +BitacoraRouter (18 rutas)
+    }
+
+    class ServiciosFirmantes {
+        <<capa de negocio>>
+        +BitacoraService
+        +SupervisionCalidadService
+        +RevisionEstimacionService
+        +CatalogoConceptosService
+        +DirectivoFiniquitoService
+    }
+
+    %% Herencia e implementacion de abstracciones
+    Protocol <|-- FirmaExternaProvider : extiende
+    FirmaExternaProvider <|.. SatHttpClient : implementa
+    FirmaExternaProvider <|.. ProveedorEfirmaReal : implementa (OCP)
+
+    BaseModel <|-- SQLModel : hereda
+    BaseModel <|-- ErrorResponse : hereda
+    SQLModel <|-- EntidadesORM_36Tablas : table=True (36 tablas)
+    SQLModel <|-- EsquemasDTO : contratos I/O
+
+    %% Inyeccion de dependencias (Depends)
+    DependenciasFastAPI ..> OAuth2PasswordBearer : extrae Bearer JWT
+    RequerirRoles ..> DependenciasFastAPI : Depends(get_current_user)
+    RoutersFastAPI ..> RequerirRoles : Depends(RBAC)
+    RoutersFastAPI ..> DependenciasFastAPI : Depends(get_session / obra)
+    RoutersFastAPI ..> ErrorResponse : responses OpenAPI (400..502)
+    RoutersFastAPI ..> EsquemasDTO : valida entrada/salida
+    RoutersFastAPI ..> ServiciosFirmantes : delega logica
+
+    %% Inversion de dependencias (DIP)
+    ServiciosFirmantes ..> FirmaExternaProvider : depende de abstraccion (DIP)
+    ServiciosFirmantes ..> EntidadesORM_36Tablas : persiste via Session

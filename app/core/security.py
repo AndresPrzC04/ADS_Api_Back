@@ -1,3 +1,18 @@
+"""Servicios transversales de criptografía, JWT, firma electrónica y validación de archivos.
+
+Contexto del módulo:
+    Implementa los controles de seguridad exigidos por `RNF-SEG-01`, `RNF-SEG-04`,
+    `RNF-SEG-05` y `RNF-USA-05`: hashing con `bcrypt` (12 rondas), emisión/decodificación y
+    renovación condicionada de tokens JWT, revalidación de credenciales para sellado vía SAT
+    y validación de extensiones/tamaño de archivos adjuntos.
+
+Acciones principales:
+    - `get_password_hash` / `verify_password`: Gestión segura de contraseñas con bcrypt.
+    - `create_access_token` / `decode_access_token` / `refrescar_token_si_corresponde`: Ciclo de vida JWT.
+    - `revalidar_credenciales_y_firmar_sat`: Doble autenticación y solicitud de sello SHA-256.
+    - `validar_formato_y_tamano_archivo`: Bloqueo de ejecutables y control de tope de 25 MB.
+"""
+
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple

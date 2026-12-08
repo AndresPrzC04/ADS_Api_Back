@@ -1,0 +1,48 @@
+sequenceDiagram
+    actor Admin as Administrador
+    actor Res as Residente
+    participant ObrasR as ObrasRouter / ObraContratoService
+    participant AsigR as UsuariosRouter / AsignacionObraService
+    participant Aud as AuditoriaService
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Note over Admin,ORM: Fase 1 — Alta de Obra, Contrato, Pólizas y Activación Automática
+    Admin->>ObrasR: POST /api/v1/obras-contratos/obras
+    ObrasR->>ORM: Insertar Obras (estatus = EN_CONFIGURACION)
+    ObrasR->>Aud: Registrar evento en Auditoria_Logs
+    ObrasR-->>Admin: HTTP 201 (Obra EN_CONFIGURACION)
+
+    Admin->>ObrasR: POST /contratos y POST /polizas (también facultado el Residente)
+    Res-->>ObrasR: POST /contratos o POST /polizas (obras asignadas)
+    ObrasR->>ORM: Persistir Contratos y Polizas + evaluar_activacion_obra()
+    ObrasR-->>Admin: HTTP 201 (Contrato y Pólizas registrados)
+
+    Admin->>AsigR: POST /api/v1/usuarios-accesos/asignaciones (Residente, Supervisor, Superintendente)
+    AsigR->>ORM: Validar usuario activo y unicidad por rol en Obras_Asignaciones
+    alt Ya existe un usuario activo con el mismo rol en la obra
+        AsigR-->>Admin: HTTP 400 Bad Request (RN-ADM-03.2: usar relevo operativo)
+    else Rol disponible
+        AsigR->>ORM: Insertar Obras_Asignaciones y ejecutar evaluar_activacion_obra()
+        opt Tríada completa (3 roles) + Contrato + Póliza
+            AsigR->>ORM: Actualizar Obras.id_estatus = EN_EJECUCION
+        end
+        AsigR->>Aud: Registrar asignación en Auditoria_Logs
+        AsigR-->>Admin: HTTP 201 (Obra en EN_EJECUCION si está completa)
+    end
+
+    Note over Admin,ORM: Fase 2 — Vacante Operativa y Relevo Histórico (RN-ADM-03.4 a RN-ADM-03.7)
+    Admin->>AsigR: PATCH /usuarios-accesos/asignaciones/{id}/desvincular
+    AsigR->>ORM: Fijar fecha_fin_asignacion y cambiar Obras a ALERTA_VACANTE_OPERATIVA
+    AsigR->>Aud: Registrar DESVINCULACION_PERSONAL_OBRA
+    AsigR-->>Admin: HTTP 200 (ALERTA_VACANTE_OPERATIVA)
+
+    Admin->>AsigR: POST /usuarios-accesos/relevos (saliente, entrante, fecha_relevo)
+    AsigR->>ORM: Validar existencia, suplente activo e igualdad exacta de rol
+    alt Suplente inactivo o rol distinto al saliente
+        AsigR-->>Admin: HTTP 400 Bad Request
+    else Validación correcta
+        AsigR->>ORM: Cerrar asignación saliente, insertar nueva Obras_Asignaciones y evaluar_activacion_obra()
+        AsigR->>ORM: Restaurar Obras.id_estatus = EN_EJECUCION
+        AsigR->>Aud: Registrar RELEVO_PERSONAL_OBRA
+        AsigR-->>Admin: HTTP 200 (Relevo ejecutado preservando autoría histórica)
+    end

@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> EN_CONFIGURACION: Alta de obra (Administrador)
+    EN_CONFIGURACION --> EN_EJECUCION: [Contrato + Pólizas + 3 roles operativos activos]
+    EN_EJECUCION --> SUSPENDIDA: Firma nota SUSPENSION_TEMPORAL (Residente)
+    SUSPENDIDA --> EN_EJECUCION: Firma nota REANUDACION (sin recalendarizar)
+    EN_EJECUCION --> ALERTA_VACANTE_OPERATIVA: Desvinculación o suspensión de un rol operativo
+    ALERTA_VACANTE_OPERATIVA --> EN_EJECUCION: Asignación / Relevo del suplente (Administrador)
+    EN_EJECUCION --> FINIQUITADA: Finiquito SAT + Nota CIERRE [AVISO_TERMINACION >= 6 fotos y 0 estimaciones pendientes]
+    FINIQUITADA --> [*]

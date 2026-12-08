@@ -1,0 +1,115 @@
+classDiagram
+    class Obras {
+        +int id_obra
+        +str nombre_obra
+    }
+    class CatConceptosMaestro {
+        +int id_concepto_maestro
+        +str clave_concepto
+        +str descripcion
+        +Decimal precio_referencia
+    }
+    class ObraConceptos {
+        +int id_obra_concepto
+        +Decimal cantidad_presupuestada
+        +Decimal cantidad_adicional_autorizada
+        +Decimal precio_unitario
+        +date fecha_inicio_programada
+        +date fecha_fin_programada
+        +bool autorizado_por_residente
+    }
+    class Estimaciones {
+        +int id_estimacion
+        +int numero_estimacion
+        +int version_subsanacion
+        +date periodo_inicio
+        +date periodo_fin
+        +Decimal monto_bruto
+        +Decimal monto_amortizacion
+        +Decimal iva
+        +Decimal retencion_atraso
+        +Decimal retencion_sfp
+        +Decimal monto_neto
+    }
+    class EstimacionDetalles {
+        +int id_estimacion_detalle
+        +Decimal cantidad_estimada
+    }
+    class RevisionEstimaciones {
+        +int id_revision
+        +int version_revisada
+        +Decimal monto_autorizado_neto
+        +str observaciones_rechazo
+        +str sello_digital
+    }
+    class FacturacionEstimacion {
+        +int id_factura
+        +str folio_fiscal_uuid
+        +Decimal monto_factura
+        +str ruta_pdf
+        +str ruta_xml
+    }
+    class EstimacionesPagadas {
+        +int id_pago
+        +date fecha_pago
+        +Decimal monto_pagado
+        +str referencia_bancaria
+    }
+    class BitacoraNotas {
+        +int id_nota
+        +int consecutivo_nota
+        +str asunto
+        +str descripcion
+        +bool firmada
+    }
+    class BitacoraNotasFirmas {
+        +int id_firma
+        +datetime fecha_firma
+        +str sello_digital
+    }
+    class ReporteDiarioSupervision {
+        +int id_reporte
+        +date fecha_reporte
+        +str clima
+        +Decimal porcentaje_avance_reportado
+        +str sello_digital
+    }
+    class ReporteIncidentes {
+        +int id_incidente
+        +str suceso
+        +str accion_solucion
+    }
+    class AvancesFisicos {
+        +int id_avance
+        +date fecha_corte
+        +Decimal porcentaje_fisico
+        +Decimal porcentaje_financiero_real
+    }
+    class ControlCalidadPruebas {
+        +int id_prueba
+        +date fecha_muestreo
+        +str resultado_dictamen
+        +str url_reporte_laboratorio
+    }
+    class EvidenciaAdjunta {
+        +int id_evidencia
+        +str ruta_archivo
+        +str descripcion_pie_foto
+    }
+
+    Obras "1" --> "0..*" ObraConceptos : presupuesta
+    CatConceptosMaestro "1" --> "0..*" ObraConceptos : instancia
+    Obras "1" --> "0..*" Estimaciones : registra
+    Estimaciones "1" --> "1..*" EstimacionDetalles : detalla
+    ObraConceptos "1" --> "0..*" EstimacionDetalles : estima
+    Estimaciones "1" --> "0..*" RevisionEstimaciones : dictamina
+    Estimaciones "1" --> "0..1" FacturacionEstimacion : factura
+    Estimaciones "1" --> "0..1" EstimacionesPagadas : liquida
+    Obras "1" --> "0..*" BitacoraNotas : documenta
+    BitacoraNotas "1" --> "0..*" BitacoraNotasFirmas : sella
+    BitacoraNotas "1" --> "0..*" EvidenciaAdjunta : adjunta
+    Obras "1" --> "0..*" ReporteDiarioSupervision : supervisa
+    ReporteDiarioSupervision "1" --> "0..*" ReporteIncidentes : reporta
+    ReporteDiarioSupervision "1" --> "0..*" EvidenciaAdjunta : respalda
+    Obras "1" --> "0..*" AvancesFisicos : registra_corte
+    ObraConceptos "1" --> "0..*" ControlCalidadPruebas : ensaya

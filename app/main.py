@@ -1,3 +1,18 @@
+"""Punto de entrada principal de la aplicación FastAPI (`ADS_Api_Back`).
+
+Contexto del módulo:
+    Configura la instancia central de FastAPI, el ciclo de vida de inicialización de la
+    base de datos PostgreSQL (36 tablas en 3NF), las políticas CORS para operación en red
+    local (LAN), el middleware de renovación condicionada de tokens JWT (`X-Refreshed-Token`)
+    y el montaje de los cuatro routers de dominio bajo el prefijo `/api/v1`.
+
+Acciones principales:
+    - `lifespan`: Inicializa el esquema SQLModel al arrancar el servidor.
+    - `middleware_refresco_jwt`: Renueva tokens JWT en memoria en peticiones de escritura
+      exitosas (`POST`, `PATCH`, `DELETE`) cuando resta menos del umbral configurado.
+    - `health_check`: Expone el endpoint raíz `GET /` para monitoreo del servicio.
+"""
+
 from contextlib import asynccontextmanager
 import os
 from dotenv import load_dotenv
@@ -78,8 +93,13 @@ app.include_router(estimaciones_router, prefix="/api/v1")
 app.include_router(bitacora_router, prefix="/api/v1")
 
 
-@app.get("/", tags=["Healthcheck"])
+@app.get(
+    "/",
+    tags=["Healthcheck"],
+    responses={500: {"description": "Error interno del servidor."}},
+)
 def health_check():
+    """Verifica el estado operativo de la API y lista los módulos de dominio montados."""
     return {
         "estatus": "activo",
         "orm": "SQLModel (3NF - 36 Tablas - 3NF Estricta)",

@@ -1,3 +1,14 @@
+"""Servicio de gestión de identidad, ciclo de vida y suspensión de usuarios (`RF-ADM-01`, `RF-ADM-02`).
+
+Contexto del módulo:
+    Centraliza las reglas de negocio sobre cuentas de usuario: unicidad de correo y RFC,
+    validación contra el diccionario de correos autorizados, hashing con bcrypt (12 rondas),
+    bloqueo de cambio de rol con historial, quórum mínimo de administradores y baja lógica.
+
+Clases contenidas:
+    - `UsuarioService`: Expone `crear`, `modificar` y `suspender` usuarios con auditoría.
+"""
+
 from datetime import date
 import re
 from typing import Optional

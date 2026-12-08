@@ -1,3 +1,16 @@
+"""Servicio de reportes diarios de supervisión, incidentes, avances físicos y control de calidad.
+
+Contexto del módulo:
+    Implementa `RF-SUP-03` y `RF-SUP-04`: ciclo `BORRADOR -> ENVIADO -> FIRMADO` con mínimo
+    de 5 fotografías al enviar/firmar, progresividad estricta sin retrocesos y precisión de
+    2 decimales en `porcentaje_avance_reportado`, generación de cortes oficiales en
+    `Avances_Fisicos` al firmar vía SAT, seguimiento de incidentes y pruebas de laboratorio.
+
+Clases contenidas:
+    - `SupervisionCalidadService`: Gestión de reportes diarios, estatus de incidentes y
+      registro/consulta de ensayos de control de calidad.
+"""
+
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List

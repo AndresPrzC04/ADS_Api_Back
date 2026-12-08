@@ -1,0 +1,47 @@
+sequenceDiagram
+    actor Supt as Superintendente
+    actor Sup as Supervisor
+    actor Res as Residente
+    participant Router as EstimacionesRouter
+    participant Svc as EstimacionService / FacturacionPagoService
+    participant SAT as FirmaExternaProvider (sat_mock_api)
+    participant ORM as ORM SQLModel (PostgreSQL)
+
+    Supt->>Router: POST /estimaciones/ y PATCH /{id}/enviar-revision
+    Router->>Svc: enviar_a_revision(id_estimacion)
+    Svc->>ORM: Verificar Reporte Diario FIRMADO en periodo y Avances_Fisicos
+    alt Bruto acumulado excede avance físico real
+        Svc-->>Supt: HTTP 400 / 409 (Candado físico >= financiero)
+    else En regla
+        Svc->>ORM: Actualizar estatus a EN_REVISION y crear Revision_Estimaciones
+        Svc-->>Supt: HTTP 200 (EN_REVISION)
+    end
+
+    Sup->>Router: POST /estimaciones/{id}/dictaminar (APROBADA + credenciales)
+    Router->>Svc: dictaminar_estimacion(id, dictamen_in)
+    Svc->>ORM: Recalcular avance financiero autorizado vs. Avances_Fisicos
+    alt Avance financiero > Avance físico real
+        Svc-->>Sup: HTTP 409 Conflict (Violación de control presupuestal)
+    else Candado válido
+        Svc->>SAT: POST /api/sat/firmar
+        SAT-->>Svc: sello_digital SHA-256
+        Svc->>ORM: Guardar dictamen APROBADA y auditoría
+        Svc-->>Sup: HTTP 200 (APROBADA)
+    end
+
+    Res->>Router: PATCH /estimaciones/{id}/autorizar-pago (credenciales)
+    Router->>Svc: autorizar_pago_residente(id, aut_in)
+    Svc->>SAT: POST /api/sat/firmar
+    SAT-->>Svc: sello_digital SHA-256
+    Svc->>ORM: Actualizar estatus a AUTORIZADA_PAGO (sin marcar pagada)
+    Svc-->>Res: HTTP 200 (AUTORIZADA_PAGO)
+
+    Supt->>Router: POST /estimaciones/facturacion/upload (PDF + XML + UUID + monto)
+    Router->>Svc: adjuntar_factura_cfdi(...)
+    Svc->>ORM: Validar UUID único, cuadre exacto y guardar en uploads/ + BD
+    Svc-->>Supt: HTTP 201 (CFDI registrado)
+
+    Res->>Router: POST /estimaciones/pagos (fecha, monto exacto, referencia)
+    Router->>Svc: registrar_liquidacion_pago(...)
+    Svc->>ORM: Validar CFDI existente, insertar Estimaciones_Pagadas y cambiar a LIQUIDADA
+    Svc-->>Res: HTTP 201 (LIQUIDADA)

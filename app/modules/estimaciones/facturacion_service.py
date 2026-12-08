@@ -1,3 +1,14 @@
+"""Servicio de facturación CFDI y registro manual de liquidación de pagos.
+
+Contexto del módulo:
+    Controla las etapas finales del ciclo financiero de estimaciones (`RF-SUPT-05`,
+    `RF-RES-06`): vinculación de comprobantes fiscales `.pdf`/`.xml` con UUID único y
+    cuadre numérico exacto contra el neto autorizado, y liquidación en pago único manual.
+
+Clases contenidas:
+    - `FacturacionPagoService`: Expone `adjuntar_cfdi` y `registrar_liquidacion_pago`.
+"""
+
 from fastapi import HTTPException, status
 from sqlmodel import Session, select
 

@@ -1,0 +1,35 @@
+flowchart TB
+    subgraph Clientes["Nodo Cliente (Oficinas y Supervisión en Campo)"]
+        WEB["Navegador Web Moderno\n(Chrome / Edge / Firefox / Safari)\nDesktop 1920px · Tableta · Móvil 360px"]
+    end
+
+    subgraph DMZ["Zona Perimetral / Servidor Web (Firewall: solo TCP 80/443 abiertos)"]
+        NGINX["Nginx Reverse Proxy + TLS 1.2/1.3\n- Redirección HTTP 80 -> HTTPS 443\n- Cabeceras HSTS / X-Frame-Options / CSP\n- client_max_body_size 155M\n- Sirve SPA compilada (dist/)\n- Proxy /api/v1/ -> 127.0.0.1:8000"]
+        DIST[("SPA React 19 + Vite\nBuild estático dist/")]
+        NGINX --- DIST
+    end
+
+    subgraph AppServer["Servidor de Aplicación (Red Privada — systemd / Docker)"]
+        GUNI["Gunicorn + UvicornWorker (2-4 workers)\nADS_Api_Back (FastAPI · 127.0.0.1:8000)\n.env protegido (chmod 600)"]
+        UPLOADS[("Volumen Persistente\n./uploads/ (PDF, JPG, PNG, XML, XLSX)\nPermisos restringidos + antivirus/cuota")]
+        LOGS[("Bitácora de Servidor\nRotación logrotate / journald")]
+        GUNI --- UPLOADS
+        GUNI --- LOGS
+    end
+
+    subgraph FirmaNode["Servicio de Firma Electrónica (Red Privada)"]
+        SAT["sat_mock_api (127.0.0.1:8002)\no Proveedor Real e.firma SAT (HTTPS)\nContrato FirmaExternaProvider"]
+    end
+
+    subgraph DataNode["Servidor de Base de Datos y Respaldos (Red Privada — TCP 5432 cerrado al exterior)"]
+        PG[("PostgreSQL 16 (3NF · 36 tablas)\nUsuario aplicativo con privilegios mínimos\nPool SQLAlchemy")]
+        CRON["Tarea Programada Diaria\ncron / Task Scheduler\nbackup_db.sh / backup_db.ps1"]
+        BKP[("Respaldos Locales ./backups/\n+ Copia Externa Cifrada (Regla 3-2-1)\nRPO <= 24h · RTO <= 4h")]
+        CRON --> PG
+        CRON --> BKP
+    end
+
+    WEB -- "HTTPS (TLS 1.2/1.3) :443" --> NGINX
+    NGINX -- "HTTP interno /api/v1/ :8000" --> GUNI
+    GUNI -- "POST /api/sat/firmar (DIP)" --> SAT
+    GUNI -- "SQL / TCP :5432 (red privada)" --> PG

@@ -1,0 +1,81 @@
+classDiagram
+    class RolUsuario {
+        +int id_rol_usuario
+        +str nombre
+    }
+    class Usuarios {
+        +int id_usuario
+        +str nombre_completo
+        +str correo
+        +str rfc
+        +bool activo
+    }
+    class Contratistas {
+        +int id_contratista
+        +str rfc
+        +str razon_social
+        +bool activo
+    }
+    class CatCorreosAutorizados {
+        +int id_correo_autorizado
+        +str tipo_registro
+        +str valor
+        +bool activo
+    }
+    class Obras {
+        +int id_obra
+        +str nombre_obra
+        +str lugar_obra
+        +Decimal presupuesto_total
+        +date fecha_inicio
+        +date fecha_fin
+    }
+    class ObrasAsignaciones {
+        +int id_asignacion
+        +date fecha_inicio_asignacion
+        +date fecha_fin_asignacion
+    }
+    class Contratos {
+        +int id_contrato
+        +str numero_contrato
+        +Decimal monto_contrato
+        +Decimal monto_anticipo
+        +date fecha_contrato
+    }
+    class ContratoAnticipos {
+        +int id_anticipo
+        +int ejercicio_fiscal
+        +Decimal monto_anticipo
+        +Decimal porcentaje_amortizacion_default
+    }
+    class Polizas {
+        +int id_poliza
+        +str numero_poliza
+        +date fecha_emision
+        +date fecha_vencimiento
+        +str archivo_poliza
+    }
+    class ObraDocumentosPrevios {
+        +int id_doc_previo
+        +str nombre_original
+        +str ruta_archivo
+        +datetime fecha_carga
+        +bool activo
+    }
+    class AuditoriaLogs {
+        +int id_log
+        +str ip_origen
+        +datetime fecha_inicio
+    }
+
+    RolUsuario "1" --> "0..*" Usuarios : asigna
+    Contratistas "1" --> "0..*" CatCorreosAutorizados : autoriza
+    Contratistas "1" --> "0..*" Contratos : suscribe
+    Obras "1" --> "0..*" ObrasAsignaciones : vincula
+    Usuarios "1" --> "0..*" ObrasAsignaciones : participa
+    Obras "1" --> "0..*" Contratos : formaliza
+    Contratos "1" --> "0..*" ContratoAnticipos : desglosa
+    Contratos "1" --> "0..*" Polizas : garantiza
+    Obras "1" --> "0..*" ObraDocumentosPrevios : integra
+    Usuarios "1" --> "0..*" AuditoriaLogs : genera
+    Obras "0..1" --> "0..*" AuditoriaLogs : referencia

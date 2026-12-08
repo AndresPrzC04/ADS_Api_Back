@@ -1,0 +1,34 @@
+flowchart LR
+    SUPT((Superintendente))
+    SUP((Supervisor))
+    RES((Residente))
+    DIR((Directivo))
+    ADM((Administrador))
+    SAT((API SAT Simulada))
+
+    subgraph S3["ADS — Estimaciones, Pagos, Finiquito y Reportes"]
+        CU17([Crear, editar borrador y exportar Excel])
+        CU18([Enviar estimación y subsanar rechazo])
+        CU19([Dictaminar estimación Aprobar / Rechazar])
+        CU20([Autorizar estimación para pago])
+        CU21([Cargar factura CFDI PDF y XML])
+        CU22([Registrar pago manual y liquidar])
+        CU23([Emitir acta de recepción y finiquito])
+        CU24([Consultar tablero KPIs, alertas y exportar PDF/Excel])
+        CU_CAND([Validar candado Físico >= Financiero HTTP 409])
+        CU_SAT2([Revalidar credenciales y sellar vía SAT])
+    end
+
+    SUPT --> CU17 & CU18 & CU21
+    SUP --> CU19
+    RES --> CU20 & CU22 & CU23
+    ADM --> CU22 & CU24
+    DIR --> CU24
+
+    CU18 -. "<<include>>" .-> CU_CAND
+    CU19 -. "<<include>>" .-> CU_CAND
+    CU19 -. "<<include>>" .-> CU_SAT2
+    CU20 -. "<<include>>" .-> CU_CAND
+    CU20 -. "<<include>>" .-> CU_SAT2
+    CU23 -. "<<include>>" .-> CU_SAT2
+    CU_SAT2 --> SAT

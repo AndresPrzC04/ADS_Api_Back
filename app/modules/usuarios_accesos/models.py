@@ -1,3 +1,19 @@
+"""Esquemas Pydantic/SQLModel de entrada y salida para el módulo `usuarios_accesos`.
+
+Contexto del módulo:
+    Define los contratos de serialización y validación de datos para autenticación JWT,
+    gestión de usuarios y roles, diccionario de correos autorizados, asignaciones/relevos
+    operativos, catálogos maestros institucionales y registros de auditoría.
+
+Grupos de clases contenidas:
+    - Identidad y sesión: `RolUsuarioPublic`, `UsuarioCreate`, `UsuarioUpdate`,
+      `UsuarioPublic`, `TokenResponse`.
+    - Accesos y relevos: `CorreoAutorizadoCreate/Public`, `ObraAsignacionCreate/Public`,
+      `RelevoOperativoCreate`.
+    - Catálogos y auditoría: esquemas `*Create`/`*Public` para unidades de medida, tipos de
+      concepto/estimación/póliza/nota/ensayo, estatus y `AuditoriaLogPublic`.
+"""
+
 from datetime import date, datetime
 from typing import Literal, Optional
 from pydantic import EmailStr

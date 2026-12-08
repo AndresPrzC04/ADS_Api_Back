@@ -1,3 +1,16 @@
+"""Servicio de catálogo maestro, conceptos de obra, importación Excel y precios extraordinarios.
+
+Contexto del módulo:
+    Administra la relación 3NF entre `Cat_Partidas`, `Cat_Subpartidas`, `Cat_Conceptos_Maestro`
+    y `Obra_Conceptos` (`RF-SUPT-01`, `RF-SUPT-02`, `RF-RES-04`), incluyendo importación
+    masiva desde `.xlsx`, cálculo de subtotales por partida, congelamiento post-apertura e
+    inyección de conceptos extraordinarios con dictamen APU y firma SAT.
+
+Clases contenidas:
+    - `CatalogoConceptosService`: Operaciones CRUD, importación Excel, resumen presupuestal
+      e inyección de conceptos extraordinarios.
+"""
+
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
@@ -17,6 +30,8 @@ from app.models_base import (
     CatTipoConcepto,
     CatUnidadesMedida,
     Contratos,
+    ControlCalidadPruebas,
+    EstimacionDetalles,
     ObraConceptos,
     Usuarios,
 )
@@ -393,11 +408,13 @@ class CatalogoConceptosService:
         maestro = session.get(CatConceptosMaestro, c.id_concepto_maestro)
         sub = session.get(CatSubpartidas, maestro.id_subpartida) if maestro else None
         part = session.get(CatPartidas, sub.id_partida) if sub else None
+        tipo_c = session.get(CatTipoConcepto, c.id_tipo_concepto)
         return models.ConceptoCatalogoPublic(
             id_obra_concepto=c.id_obra_concepto,
             id_concepto_maestro=c.id_concepto_maestro,
             id_obra=c.id_obra,
             id_tipo_concepto=c.id_tipo_concepto,
+            clave_tipo_concepto=tipo_c.clave if tipo_c else None,
             id_unidad=maestro.id_unidad if maestro else 0,
             id_subpartida=maestro.id_subpartida if maestro else 0,
             partida=part.nombre if part else "GENERAL",
@@ -904,6 +921,77 @@ class CatalogoConceptosService:
         session.commit()
         session.refresh(concepto)
         return CatalogoConceptosService.enriquecer_concepto(session, concepto)
+
+    @staticmethod
+    def eliminar_concepto_ordinario(
+        session: Session,
+        id_obra_concepto: int,
+        usuario: Usuarios,
+        ip_origen: str,
+    ) -> dict:
+        """Elimina un concepto ordinario de Obra_Conceptos antes de apertura y sin dependencias (RN-SUPT-01.6)."""
+        concepto = session.get(ObraConceptos, id_obra_concepto)
+        if not concepto:
+            raise HTTPException(status_code=404, detail="Concepto no encontrado.")
+
+        if ObraContratoService.linea_base_congelada(session, concepto.id_obra):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "RN-SUPT-01.6: Línea base congelada tras la Nota #1 de Apertura. "
+                    "No se pueden eliminar conceptos del catálogo de la obra."
+                ),
+            )
+
+        tipo_c = session.get(CatTipoConcepto, concepto.id_tipo_concepto)
+        if (tipo_c and tipo_c.clave.upper() == "EXTRAORDINARIO") or concepto.dictamen_apu_url:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="RN-SUPT-01.6: No se pueden eliminar conceptos extraordinarios autorizados con dictamen APU.",
+            )
+
+        tiene_estimacion = session.exec(
+            select(EstimacionDetalles).where(
+                EstimacionDetalles.id_obra_concepto == id_obra_concepto
+            )
+        ).first()
+        tiene_prueba = session.exec(
+            select(ControlCalidadPruebas).where(
+                ControlCalidadPruebas.id_obra_concepto == id_obra_concepto
+            )
+        ).first()
+        if tiene_estimacion or tiene_prueba:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "RN-SUPT-01.6: No se puede eliminar el concepto porque ya cuenta con "
+                    "estimaciones o pruebas de laboratorio asociadas."
+                ),
+            )
+
+        maestro = session.get(CatConceptosMaestro, concepto.id_concepto_maestro)
+        clave_concepto = maestro.clave_concepto if maestro else str(id_obra_concepto)
+        id_obra = concepto.id_obra
+
+        session.delete(concepto)
+        session.commit()
+
+        AuditoriaService.registrar_evento(
+            session=session,
+            id_usuario=usuario.id_usuario,
+            id_obra=id_obra,
+            tipo_accion="CATALOGO",
+            accion_ejecutada="ELIMINACION_CONCEPTO_OBRA",
+            descripcion=f"Eliminación del concepto ordinario {clave_concepto} (ID {id_obra_concepto}) del catálogo de obra",
+            ip_origen=ip_origen,
+        )
+
+        return {
+            "detalle": f"Concepto '{clave_concepto}' eliminado correctamente del catálogo de la obra.",
+            "id_obra_concepto": id_obra_concepto,
+            "id_obra": id_obra,
+            "clave_concepto": clave_concepto,
+        }
 
     @staticmethod
     def crear_concepto_extraordinario(

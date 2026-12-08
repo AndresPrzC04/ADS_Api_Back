@@ -1,3 +1,15 @@
+"""Sembrado inicial idempotente de catálogos maestros y usuarios semilla del sistema.
+
+Contexto del módulo:
+    Puebla las tablas paramétricas base (roles, estatus por ámbito, unidades de medida,
+    tipos de concepto, estimación, póliza, nota de bitácora, ensayo, documento previo y
+    dominios autorizados) y cuentas operativas iniciales para pruebas o despliegue.
+
+Acciones principales:
+    - `seed_catalogos_base`: Inserta o completa los catálogos institucionales sin duplicar.
+    - `seed_usuarios_demo` / ejecución CLI (`python -m app.core.seed`): Crea cuentas semilla.
+"""
+
 from decimal import Decimal
 from sqlmodel import Session, select
 from app.core.database import engine, init_db

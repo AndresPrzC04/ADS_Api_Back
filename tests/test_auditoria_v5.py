@@ -1767,6 +1767,254 @@ class TestAuditoriaV5(unittest.TestCase):
         ).first()
         self.assertIsNotNone(aud_upd)
 
+    def test_21_catalogo_tipo_ordinario_y_eliminacion_concepto_rn_supt_01_6(self) -> None:
+        """Verifica clave_tipo_concepto=ORDINARIO y eliminación controlada de conceptos antes de Nota #1."""
+        from app.models_base import CatConceptosMaestro
+
+        hoy = date.today()
+        obra, _ = self._crear_obra_operativa_base(
+            nombre="Obra Eliminación Conceptos",
+            presupuesto=Decimal("500000.00"),
+            fecha_fin=hoy + timedelta(days=90),
+        )
+        unidad = self.session.exec(select(CatUnidadesMedida)).first()
+        assert unidad is not None
+
+        # 1. Cargar 2 conceptos ordinarios antes de apertura -> deben devolver clave_tipo_concepto == ORDINARIO
+        r_load = self.client.post(
+            f"/api/v1/obras-contratos/obras/{obra.id_obra}/catalogo",
+            json=[
+                {
+                    "id_unidad": unidad.id_unidad,
+                    "partida": "PRELIMINARES",
+                    "subpartida": "TRAZO",
+                    "clave_concepto": "DEL-ORD-01",
+                    "descripcion": "Trazo y nivelación a eliminar",
+                    "cantidad_presupuestada": "10.00",
+                    "precio_unitario": "1000.00",
+                    "fecha_inicio_programada": hoy.isoformat(),
+                    "fecha_fin_programada": (hoy + timedelta(days=15)).isoformat(),
+                },
+                {
+                    "id_unidad": unidad.id_unidad,
+                    "partida": "PRELIMINARES",
+                    "subpartida": "TRAZO",
+                    "clave_concepto": "DEL-ORD-02",
+                    "descripcion": "Concepto que permanece tras apertura",
+                    "cantidad_presupuestada": "20.00",
+                    "precio_unitario": "1000.00",
+                    "fecha_inicio_programada": hoy.isoformat(),
+                    "fecha_fin_programada": (hoy + timedelta(days=30)).isoformat(),
+                },
+            ],
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_load.status_code, 201, r_load.text)
+        cargados = r_load.json()
+        self.assertEqual(len(cargados), 2)
+        for c in cargados:
+            self.assertEqual(c["clave_tipo_concepto"], "ORDINARIO")
+
+        id_c1 = cargados[0]["id_obra_concepto"]
+        id_c1_maestro = cargados[0]["id_concepto_maestro"]
+        id_c2 = cargados[1]["id_obra_concepto"]
+
+        # 2. Supervisor o Directivo NO pueden eliminar -> HTTP 403
+        r_forb_sup = self.client.delete(
+            f"/api/v1/obras-contratos/conceptos/{id_c1}",
+            headers=_auth_header(self.supervisor),
+        )
+        self.assertEqual(r_forb_sup.status_code, 403, r_forb_sup.text)
+
+        # 3. Superintendente asignado SÍ puede eliminar antes de Nota #1 -> HTTP 200
+        r_del_ok = self.client.delete(
+            f"/api/v1/obras-contratos/conceptos/{id_c1}",
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_del_ok.status_code, 200, r_del_ok.text)
+        self.assertEqual(r_del_ok.json()["clave_concepto"], "DEL-ORD-01")
+        # Cat_Conceptos_Maestro permanece intacto
+        self.assertIsNotNone(self.session.get(CatConceptosMaestro, id_c1_maestro))
+        # Evento auditado en Auditoria_Logs
+        aud_del = self.session.exec(
+            select(AuditoriaLogs, TipoAccion)
+            .join(TipoAccion)
+            .where(TipoAccion.accion_ejecutada == "ELIMINACION_CONCEPTO_OBRA")
+        ).first()
+        self.assertIsNotNone(aud_del)
+
+        # 4. Tras firmar Nota #1 de APERTURA -> línea base congelada bloquea borrado con HTTP 400
+        r_ap = self.client.post(
+            "/api/v1/bitacora-expediente/notas",
+            json={"id_obra": obra.id_obra, "clave_tipo_nota": "APERTURA", "asunto": "Apertura", "descripcion": "Inicio"},
+            headers=_auth_header(self.residente),
+        )
+        self.assertEqual(r_ap.status_code, 201, r_ap.text)
+        id_nota_ap = r_ap.json()["id_nota"]
+        with patch("app.core.security.solicitar_firma_externa", return_value="SELLO-SAT-AP-DEL"):
+            r_firm = self.client.patch(
+                f"/api/v1/bitacora-expediente/notas/{id_nota_ap}/firmar",
+                json={"correo_confirmacion": self.residente.correo, "password_confirmacion": "Residente1234!"},
+                headers=_auth_header(self.residente),
+            )
+            self.assertEqual(r_firm.status_code, 200, r_firm.text)
+
+        r_del_frozen = self.client.delete(
+            f"/api/v1/obras-contratos/conceptos/{id_c2}",
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r_del_frozen.status_code, 400, r_del_frozen.text)
+
+    def test_22_estimaciones_correspondencia_estricta_por_tipo_concepto(self) -> None:
+        """RN-SUPT-03.8: Ordinaria->Ordinarios, Adicionales->Adicionales, Extraordinaria->Extraordinarios."""
+        hoy = date.today()
+        obra, _ = self._crear_obra_operativa_base(
+            nombre="Obra Correspondencia Estimaciones",
+            presupuesto=Decimal("1000000.00"),
+            fecha_fin=hoy + timedelta(days=90),
+        )
+        conc_ord = self._cargar_concepto_y_apertura(
+            obra, cantidad=Decimal("10.00"), precio=Decimal("1000.00"), clave="CORR-ORD-01"
+        )
+        # Habilitar un concepto ordinario con cantidad adicional autorizada (5.00)
+        conc_ord_db = self.session.get(ObraConceptos, conc_ord.id_obra_concepto)
+        assert conc_ord_db is not None
+        conc_ord_db.cantidad_adicional_autorizada = Decimal("5.00")
+        self.session.add(conc_ord_db)
+        self.session.commit()
+
+        # Inyectar un concepto extraordinario con APU y firma SAT
+        unidad = self.session.exec(select(CatUnidadesMedida)).first()
+        assert unidad is not None
+        with patch("app.core.security.solicitar_firma_externa", return_value="SELLO-SAT-EXT-22"):
+            r_ext = self.client.post(
+                "/api/v1/obras-contratos/conceptos/extraordinarios",
+                json={
+                    "id_obra": obra.id_obra,
+                    "id_unidad": unidad.id_unidad,
+                    "clave_concepto": "CORR-EXT-01",
+                    "descripcion": "Concepto Extraordinario APU",
+                    "cantidad_presupuestada": "8.00",
+                    "precio_unitario": "2000.00",
+                    "dictamen_apu_url": "apu/test_22.pdf",
+                    "correo_confirmacion": self.residente.correo,
+                    "password_confirmacion": "Residente1234!",
+                },
+                headers=_auth_header(self.residente),
+            )
+            self.assertEqual(r_ext.status_code, 201, r_ext.text)
+        id_conc_ext = r_ext.json()["id_obra_concepto"]
+
+        t_ord = self.session.exec(select(CatTipoEstimacion).where(CatTipoEstimacion.clave == "ORDINARIA")).first()
+        t_adic = self.session.exec(select(CatTipoEstimacion).where(CatTipoEstimacion.clave == "CANTIDADES_ADICIONALES")).first()
+        t_ext = self.session.exec(select(CatTipoEstimacion).where(CatTipoEstimacion.clave == "EXTRAORDINARIA")).first()
+        assert t_ord and t_adic and t_ext
+
+        # 1. ORDINARIA con concepto EXTRAORDINARIO -> 400
+        r1 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_ord.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": id_conc_ext, "cantidad_estimada": "1.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r1.status_code, 400, r1.text)
+
+        # 2. ORDINARIA excediendo cantidad_presupuestada (11 > 10, aunque haya 5 adicionales) -> 400
+        r2 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_ord.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": conc_ord.id_obra_concepto, "cantidad_estimada": "11.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r2.status_code, 400, r2.text)
+
+        # 3. ORDINARIA con concepto ORDINARIO dentro del tope (10.00) -> 201
+        r3 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_ord.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": conc_ord.id_obra_concepto, "cantidad_estimada": "10.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r3.status_code, 201, r3.text)
+
+        # 4. CANTIDADES_ADICIONALES con concepto EXTRAORDINARIO -> 400
+        r4 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_adic.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": id_conc_ext, "cantidad_estimada": "1.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r4.status_code, 400, r4.text)
+
+        # 5. CANTIDADES_ADICIONALES dentro del volumen adicional autorizado (5.00) -> 201
+        r5 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_adic.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": conc_ord.id_obra_concepto, "cantidad_estimada": "5.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r5.status_code, 201, r5.text)
+
+        # 6. EXTRAORDINARIA con concepto ORDINARIO -> 400
+        r6 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_ext.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": conc_ord.id_obra_concepto, "cantidad_estimada": "1.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r6.status_code, 400, r6.text)
+
+        # 7. EXTRAORDINARIA con concepto EXTRAORDINARIO -> 201
+        r7 = self.client.post(
+            "/api/v1/estimaciones/",
+            json={
+                "id_obra": obra.id_obra,
+                "id_tipo_estimacion": t_ext.id_tipo_estimacion,
+                "numero_estimacion": 1,
+                "periodo_inicio": hoy.isoformat(),
+                "periodo_fin": (hoy + timedelta(days=5)).isoformat(),
+                "detalles": [{"id_obra_concepto": id_conc_ext, "cantidad_estimada": "4.00"}],
+            },
+            headers=_auth_header(self.superintendente),
+        )
+        self.assertEqual(r7.status_code, 201, r7.text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

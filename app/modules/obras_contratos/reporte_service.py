@@ -1,3 +1,16 @@
+"""Servicio de tablero ejecutivo, alertas internas, reportes gerenciales y finiquito de obra.
+
+Contexto del módulo:
+    Implementa los indicadores directivos de avance físico/financiero (`RF-DIR-01`),
+    monitoreo de actividades críticas (`RF-SUP-05`), alertas internas bajo demanda
+    (`RNF-USA-03`), exportación binaria en PDF/Excel en memoria (`RF-DIR-03`) y el acta de
+    recepción física y finiquito con firma SAT (`RF-RES-05`).
+
+Clases contenidas:
+    - `DirectivoFiniquitoService`: Dashboard ejecutivo, alertas, actividades críticas,
+      exportación PDF/XLSX y cierre contractual por finiquito.
+"""
+
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from io import BytesIO

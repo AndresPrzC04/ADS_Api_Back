@@ -1,3 +1,18 @@
+"""Esquemas Pydantic/SQLModel de entrada y salida para el módulo `estimaciones`.
+
+Contexto del módulo:
+    Define los contratos de datos para creación/subsanación de estimaciones y sus detalles
+    por concepto, carátula calculada, dictamen de revisión técnica, alertas de plazo de
+    15 días naturales, autorización de pago, facturación CFDI y registro de pago liquidado.
+
+Grupos de clases contenidas:
+    - Revisión y autorización: `DictamenRevisionInput`, `RevisionEstimacionPublic`,
+      `AlertaPlazoRevisionPublic`, `AutorizacionPagoInput`.
+    - Facturación y pagos: `FacturacionEstimacionCreate/Public`, `EstimacionPagadaCreate/Public`.
+    - Estimaciones y carátula: `EstimacionDetalleCreate/Public`, `EstimacionCreate/Update/Public`,
+      `EstimacionPublicDetalle`, `EstimacionCaratulaDetallePublic`, `EstimacionCaratulaPublic`.
+"""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional

@@ -1,3 +1,17 @@
+"""Servicios de bitácora electrónica multifirma inmutable y gestión de evidencias adjuntas.
+
+Contexto del módulo:
+    Implementa `RF-RES-01`, `RF-RES-02`, `RF-SUPT-04`, `RF-SUP-02`, `RF-BIT-01` y
+    `RF-BIT-02`: numeración consecutiva desde Nota #1 (`APERTURA`), unicidad de apertura y
+    cierre, edición previa a la primera firma, multifirma sellada vía SAT, suspensión/
+    reanudación sin recalendarizar, congelamiento definitivo tras `CIERRE` y control XOR de
+    evidencias fotográficas.
+
+Clases contenidas:
+    - `BitacoraService`: Creación, edición sin firmas, multifirma SAT y consulta paginada.
+    - `EvidenciaService`: Validación de destino, alta y eliminación controlada de evidencias.
+"""
+
 from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlmodel import Session, col, func, select

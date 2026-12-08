@@ -1,3 +1,17 @@
+"""Esquemas Pydantic/SQLModel de entrada y salida para el módulo `bitacora_expediente`.
+
+Contexto del módulo:
+    Define los contratos de datos y validaciones de precisión decimal para evidencias
+    fotográficas, notas de bitácora electrónica y sus firmas SAT, reportes diarios de
+    supervisión, incidentes con semáforo y pruebas de laboratorio de control de calidad.
+
+Grupos de clases contenidas:
+    - Evidencias: `EvidenciaAdjuntaCreate`, `EvidenciaAdjuntaPublic`.
+    - Bitácora multifirma: `BitacoraNotaCreate/Update/Public`, `BitacoraNotaFirmaInput/Public`.
+    - Supervisión y calidad: `ReporteIncidente*`, `ReporteDiarioSupervisionCreate/Update/Public`,
+      `ReporteDiarioFirmaInput`, `ControlCalidadPruebaCreate/Public`.
+"""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional

@@ -1,3 +1,16 @@
+"""Servicios de auditoría inmutable y diccionario de correos/dominios autorizados.
+
+Contexto del módulo:
+    Implementa la persistencia y consulta paginada de eventos de auditoría (`RNF-SEG-03`)
+    junto con el control de dominios y correos permitidos para altas y ediciones de usuarios
+    (`RN-ADM-01.8` a `RN-ADM-01.11`, `RNF-SEG-06`).
+
+Clases contenidas:
+    - `AuditoriaService`: Registra eventos en `Auditoria_Logs` y consulta el historial paginado.
+    - `DiccionarioCorreoService`: Administra entradas autorizadas, valida correos e inactiva
+      dominios de contratistas sin contratos vigentes.
+"""
+
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import HTTPException, status

@@ -1,0 +1,107 @@
+classDiagram
+    class FirmaExternaProvider {
+        <<interface>>
+        +solicitar_firma(rfc: str, cadena_original: str, entidad: str, id_referencia: int) str
+    }
+
+    class SatHttpClient {
+        -base_url: str
+        +solicitar_firma(rfc: str, cadena_original: str, entidad: str, id_referencia: int) str
+    }
+
+    class RequerirRoles {
+        -roles_permitidos: list~str~
+        +__call__(current_user: Usuarios) Usuarios
+    }
+
+    class UsuarioService {
+        +crear_usuario(...)
+        +modificar_usuario(...)
+        +suspender_usuario(...)
+    }
+    class AsignacionObraService {
+        +asignar_usuario_a_obra(...)
+        +desvincular_usuario_de_obra(...)
+        +ejecutar_relevo(...)
+    }
+    class AuditoriaService {
+        +registrar_evento(...)
+        +consultar_auditoria(...)
+    }
+    class DiccionarioCorreoService {
+        +validar_correo_autorizado(...)
+        +inactivar_correos_contratista(...)
+    }
+
+    class ContratistaService {
+        +crear(...)
+        +consultar(...)
+        +desactivar(...)
+    }
+    class ObraContratoService {
+        +crear_obra(...)
+        +listar_obras_segun_rol(...)
+        +registrar_contrato(...)
+        +registrar_poliza(...)
+    }
+    class CatalogoConceptosService {
+        +importar_excel_obra(...)
+        +editar_concepto_ordinario(...)
+        +eliminar_concepto_ordinario(...)
+        +inyectar_concepto_extraordinario(...)
+    }
+    class DocumentosObraService {
+        +listar_documentos_obra(...)
+        +cargar_documento_previo(...)
+        +resolver_descarga(...)
+    }
+    class DirectivoFiniquitoService {
+        +obtener_dashboard_ejecutivo(...)
+        +exportar_reporte_financiero(...)
+        +generar_recepcion_y_finiquito(...)
+    }
+
+    class EstimacionService {
+        +crear_borrador(...)
+        +corregir_estimacion(...)
+        +enviar_a_revision(...)
+        +obtener_caratula(...)
+    }
+    class RevisionEstimacionService {
+        +dictaminar_estimacion(...)
+        +autorizar_pago_residente(...)
+    }
+    class FacturacionPagoService {
+        +adjuntar_factura_cfdi(...)
+        +registrar_liquidacion_pago(...)
+    }
+    class ExportacionEstimacionService {
+        +exportar_excel_estimacion(...)
+    }
+
+    class BitacoraService {
+        +crear_nota(...)
+        +editar_nota_sin_firmas(...)
+        +firmar_nota_bitacora(...)
+    }
+    class EvidenciaService {
+        +agregar_evidencia(...)
+        +eliminar_evidencia(...)
+    }
+    class SupervisionCalidadService {
+        +guardar_borrador_reporte(...)
+        +enviar_reporte_diario(...)
+        +firmar_reporte_diario(...)
+        +registrar_prueba_calidad(...)
+    }
+
+    FirmaExternaProvider <|.. SatHttpClient : implementa
+    BitacoraService ..> FirmaExternaProvider : usa
+    SupervisionCalidadService ..> FirmaExternaProvider : usa
+    RevisionEstimacionService ..> FirmaExternaProvider : usa
+    CatalogoConceptosService ..> FirmaExternaProvider : usa
+    DirectivoFiniquitoService ..> FirmaExternaProvider : usa
+    BitacoraService ..> AuditoriaService : registra
+    RevisionEstimacionService ..> AuditoriaService : registra
+    FacturacionPagoService ..> AuditoriaService : registra
+    DocumentosObraService ..> AuditoriaService : registra

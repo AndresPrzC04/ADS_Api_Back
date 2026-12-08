@@ -1,0 +1,219 @@
+erDiagram
+    %% =========================================================================
+    %% DER VISTA 2 (21 Tablas): Catalogo de Conceptos, Estimaciones, CFDI,
+    %% Pagos, Bitacora Multifirma, Supervision y Calidad — Obras_db.sql
+    %% =========================================================================
+
+    CAT_PARTIDAS ||--o{ CAT_SUBPARTIDAS : "agrupa"
+    CAT_SUBPARTIDAS ||--o{ CAT_CONCEPTOS_MAESTRO : "clasifica"
+    CAT_UNIDADES_MEDIDA ||--o{ CAT_CONCEPTOS_MAESTRO : "mide"
+    CAT_CONCEPTOS_MAESTRO ||--o{ OBRA_CONCEPTOS : "instancia"
+    CAT_TIPO_CONCEPTO ||--o{ OBRA_CONCEPTOS : "tipifica"
+    OBRAS ||--o{ OBRA_CONCEPTOS : "presupuesta"
+    OBRAS ||--o{ ESTIMACIONES : "registra"
+    CAT_TIPO_ESTIMACION ||--o{ ESTIMACIONES : "tipifica"
+    ESTIMACIONES ||--|{ ESTIMACION_DETALLES : "contiene"
+    OBRA_CONCEPTOS ||--o{ ESTIMACION_DETALLES : "estima"
+    ESTIMACIONES ||--o{ REVISION_ESTIMACIONES : "dictamina"
+    ESTIMACIONES ||--o| FACTURACION_ESTIMACION : "factura_1a1"
+    ESTIMACIONES ||--o| ESTIMACIONES_PAGADAS : "liquida_1a1"
+    OBRAS ||--o{ BITACORA_NOTAS : "documenta"
+    CAT_TIPO_NOTA_BITACORA ||--o{ BITACORA_NOTAS : "tipifica"
+    BITACORA_NOTAS ||--o{ BITACORA_NOTAS_FIRMAS : "multifirma"
+    BITACORA_NOTAS |o--o{ EVIDENCIA_ADJUNTA : "adjunta"
+    OBRAS ||--o{ REPORTE_DIARIO_SUPERVISION : "supervisa"
+    REPORTE_DIARIO_SUPERVISION ||--o{ REPORTE_INCIDENTES : "reporta"
+    REPORTE_DIARIO_SUPERVISION |o--o{ EVIDENCIA_ADJUNTA : "respalda"
+    OBRAS ||--o{ AVANCES_FISICOS : "registra_corte"
+    REPORTE_DIARIO_SUPERVISION |o--o{ AVANCES_FISICOS : "origina"
+    OBRA_CONCEPTOS ||--o{ CONTROL_CALIDAD_PRUEBAS : "ensaya"
+    CAT_TIPO_ENSAYO ||--o{ CONTROL_CALIDAD_PRUEBAS : "tipifica"
+
+    CAT_PARTIDAS {
+        serial id_partida PK
+        varchar nombre UK
+        boolean activo
+    }
+    CAT_SUBPARTIDAS {
+        serial id_subpartida PK
+        int id_partida FK
+        varchar nombre
+        boolean activo
+    }
+    CAT_UNIDADES_MEDIDA {
+        serial id_unidad PK
+        varchar clave UK
+        varchar nombre
+        boolean activo
+    }
+    CAT_TIPO_CONCEPTO {
+        serial id_tipo_concepto PK
+        varchar clave UK
+        varchar nombre
+        boolean requiere_apu
+        boolean activo
+    }
+    CAT_CONCEPTOS_MAESTRO {
+        serial id_concepto_maestro PK
+        int id_subpartida FK
+        int id_unidad FK
+        varchar clave_concepto UK
+        text descripcion
+        numeric precio_referencia "NUMERIC(15,2)"
+        boolean activo
+    }
+    OBRA_CONCEPTOS {
+        serial id_obra_concepto PK
+        int id_obra FK "UK(obra,concepto)"
+        int id_concepto_maestro FK
+        int id_tipo_concepto FK
+        numeric cantidad_presupuestada
+        numeric cantidad_adicional_autorizada
+        numeric precio_unitario
+        date fecha_inicio_programada
+        date fecha_fin_programada
+        varchar dictamen_apu_url
+        boolean autorizado_por_residente
+    }
+    CAT_TIPO_ESTIMACION {
+        serial id_tipo_estimacion PK
+        varchar clave UK
+        varchar nombre
+        text descripcion
+        boolean activo
+    }
+    ESTIMACIONES {
+        serial id_estimacion PK
+        int id_obra FK "UK(obra,tipo,num)"
+        int id_superintendente FK
+        int id_tipo_estimacion FK
+        int id_estatus FK
+        int numero_estimacion
+        int version_subsanacion
+        date periodo_inicio
+        date periodo_fin
+        date fecha_presentacion
+        numeric monto_bruto
+        numeric monto_amortizacion
+        numeric iva
+        numeric retencion_atraso
+        numeric retencion_sfp
+        numeric monto_neto
+    }
+    ESTIMACION_DETALLES {
+        serial id_estimacion_detalle PK
+        int id_estimacion FK "UK(est,concepto)"
+        int id_obra_concepto FK
+        numeric cantidad_estimada "> 0"
+    }
+    REVISION_ESTIMACIONES {
+        serial id_revision PK
+        int id_estimacion FK "UK(est,version)"
+        int id_supervisor FK
+        int id_estatus_revision FK
+        int version_revisada
+        date fecha_recepcion
+        date fecha_autorizacion
+        text observaciones_rechazo
+        numeric monto_autorizado_neto
+        varchar sello_firma_supervisor
+    }
+    FACTURACION_ESTIMACION {
+        serial id_factura PK
+        int id_estimacion FK,UK "1a1"
+        varchar folio_fiscal UK
+        numeric monto_factura
+        varchar ruta_pdf
+        varchar ruta_xml
+        timestamp fecha_carga
+    }
+    ESTIMACIONES_PAGADAS {
+        int id_estimacion PK,FK "1a1"
+        int id_estatus_pago FK
+        varchar folio_estimacion UK
+        numeric monto_pagado
+        date fecha_pago
+    }
+    CAT_TIPO_NOTA_BITACORA {
+        serial id_tipo_nota PK
+        varchar clave UK
+        varchar nombre
+        int id_rol_exclusivo FK "NULLABLE"
+        int min_imagenes
+        boolean activo
+    }
+    BITACORA_NOTAS {
+        serial id_nota PK
+        int id_obra FK "UK(obra,consec)"
+        int id_usuario FK
+        int id_tipo_nota FK
+        int consecutivo_nota
+        varchar asunto
+        text descripcion
+        timestamp fecha_registro
+        boolean firmada
+        varchar sello_digital
+    }
+    BITACORA_NOTAS_FIRMAS {
+        serial id_firma PK
+        int id_nota FK "UK(nota,usuario)"
+        int id_usuario FK
+        timestamp fecha_firma
+        varchar sello_digital "SHA-256 SAT"
+    }
+    REPORTE_DIARIO_SUPERVISION {
+        serial id_reporte PK
+        int id_obra FK "UK(obra,fecha)"
+        int id_supervisor FK
+        int id_estatus_reporte FK
+        date fecha_reporte
+        text actividades_realizadas
+        varchar clima
+        numeric horas_lluvia
+        int maquinaria_cantidad
+        int equipo_cantidad
+        int personal_cantidad
+        numeric porcentaje_avance_reportado
+        varchar sello_digital
+        timestamp fecha_envio
+        timestamp fecha_firma
+    }
+    REPORTE_INCIDENTES {
+        serial id_incidente PK
+        int id_reporte FK
+        int id_estatus_incidente FK
+        text suceso
+        text accion_solucion
+    }
+    AVANCES_FISICOS {
+        serial id_avance PK
+        int id_obra FK
+        int id_reporte FK "NULLABLE"
+        date fecha_corte
+        numeric porcentaje_fisico
+        numeric porcentaje_financiero_real "<= fisico"
+    }
+    EVIDENCIA_ADJUNTA {
+        serial id_evidencia PK
+        int id_nota FK "XOR id_reporte"
+        int id_reporte FK "XOR id_nota"
+        varchar ruta_archivo
+        varchar descripcion_pie_foto
+        timestamp fecha_carga
+    }
+    CAT_TIPO_ENSAYO {
+        serial id_tipo_ensayo PK
+        varchar clave UK
+        varchar nombre
+        varchar norma_referencia
+        boolean activo
+    }
+    CONTROL_CALIDAD_PRUEBAS {
+        serial id_prueba PK
+        int id_obra_concepto FK
+        int id_tipo_ensayo FK
+        int id_estatus_dictamen FK
+        date fecha_muestreo
+        varchar valor_obtenido
+        varchar url_reporte_laboratorio
+    }

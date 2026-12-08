@@ -1,3 +1,15 @@
+"""Configuración del motor SQLAlchemy/SQLModel y proveedor de sesiones de base de datos.
+
+Contexto del módulo:
+    Lee `DATABASE_URL` desde el entorno, construye el `engine` global (PostgreSQL en
+    operación o SQLite en pruebas unitarias) y expone las utilidades de inicialización y
+    gestión transaccional de sesiones por petición HTTP.
+
+Acciones principales:
+    - `init_db`: Registra los modelos ORM y crea las tablas faltantes en el motor.
+    - `get_session`: Dependencia FastAPI que entrega una `Session` y garantiza su cierre.
+"""
+
 import os
 from typing import Generator
 from dotenv import load_dotenv

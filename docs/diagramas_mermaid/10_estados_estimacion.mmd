@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> BORRADOR: Creación manual (Superintendente)
+    BORRADOR --> BORRADOR: Edición de conceptos, fechas, amortización o retención
+    BORRADOR --> EN_REVISION: Envío a revisión [Reporte FIRMADO en periodo y avance <= físico]
+    EN_REVISION --> RECHAZADA: Dictamen RECHAZADA + observaciones + firma SAT (Supervisor)
+    RECHAZADA --> EN_REVISION: Corrección / Subsanación (version_subsanacion++) y reenvío
+    EN_REVISION --> APROBADA: Dictamen APROBADA + firma SAT [Candado Físico >= Financiero]
+    APROBADA --> AUTORIZADA_PAGO: Autorización de pago + firma SAT (Residente)
+    AUTORIZADA_PAGO --> LIQUIDADA: Carga CFDI (PDF+XML+UUID exacto) + Registro manual de pago (Residente/Admin)
+    LIQUIDADA --> [*]

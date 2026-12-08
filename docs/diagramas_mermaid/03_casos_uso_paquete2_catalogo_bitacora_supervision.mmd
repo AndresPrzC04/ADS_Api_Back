@@ -1,0 +1,31 @@
+flowchart LR
+    ADM((Administrador))
+    SUPT((Superintendente))
+    SUP((Supervisor))
+    RES((Residente))
+    SAT((API SAT Simulada))
+
+    subgraph S2["ADS — Catálogo, Bitácora y Supervisión"]
+        CU9([Cargar, importar Excel, editar y eliminar conceptos pre-apertura])
+        CU10([Inyectar concepto extraordinario con APU])
+        CU11([Emitir y editar nota de bitácora sin firmas])
+        CU12([Estampar multifirma en bitácora])
+        CU13([Registrar suspensión / reanudación])
+        CU14([Gestionar reporte diario e incidentes])
+        CU15([Registrar pruebas de laboratorio])
+        CU16([Monitorear actividades críticas])
+        CU_SAT([Revalidar credenciales y sellar vía SAT])
+        CU_ADV([Mostrar advertencia por ensayo rechazado])
+    end
+
+    ADM --> CU9
+    SUPT --> CU9 & CU11 & CU12
+    SUP --> CU11 & CU12 & CU14 & CU15 & CU16
+    RES --> CU10 & CU11 & CU12 & CU13
+
+    CU10 -. "<<include>>" .-> CU_SAT
+    CU12 -. "<<include>>" .-> CU_SAT
+    CU13 -. "<<include>>" .-> CU_SAT
+    CU14 -. "<<include>>" .-> CU_SAT
+    CU_SAT --> SAT
+    CU14 -. "<<extend>>" .-> CU_ADV

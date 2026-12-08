@@ -1,3 +1,20 @@
+"""Dependencias transversales de autenticación JWT, control de acceso RBAC y aislamiento por obra.
+
+Contexto del módulo:
+    Provee los inyectores FastAPI reutilizados por todos los routers para autenticar la
+    sesión Bearer, aplicar el bloqueo inmediato a cuentas suspendidas, restringir el rol
+    `DIRECTIVO` a solo lectura, verificar roles autorizados y validar asignaciones vigentes
+    en `Obras_Asignaciones`.
+
+Clases y dependencias contenidas:
+    - `RequerirRoles`: Dependencia invocable que restringe un endpoint a una lista de roles.
+    - `get_current_user`: Valida el JWT y retorna el usuario autenticado activo.
+    - `verificar_participacion_en_obra`: Garantiza aislamiento operativo por obra asignada.
+    - Instancias preconfiguradas: `solo_admin`, `solo_directivo_o_admin`, `solo_residente`,
+      `solo_supervisor`, `solo_superintendente`, `roles_operativos_obra` y
+      `roles_contratos_polizas`.
+"""
+
 from datetime import date
 from typing import Any, List
 from fastapi import Depends, HTTPException, Request, status
@@ -7,17 +24,15 @@ from app.core.database import get_session
 from app.core.security import decode_access_token
 from app.models_base import ObrasAsignaciones, Usuarios
 
-# Define el esquema de autenticación y la ruta para iniciar sesión.
-
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/usuarios-accesos/login")
 
-# Obtiene y valida al usuario que realiza la petición mediante su token.
 
 def get_current_user(
     request: Request,
     token: str = Depends(oauth2_scheme),
     session: Session = Depends(get_session)
 ) -> Usuarios:
+    """Decodifica el JWT Bearer, verifica cuenta activa y bloquea escrituras del rol DIRECTIVO."""
     payload = decode_access_token(token)
     sub_raw: Any = payload.get("sub")
     if sub_raw is None:
@@ -61,13 +76,15 @@ def get_current_user(
         )
 
     return usuario
-# Clase que verifica si el usuario tiene alguno de los roles permitidos.
-
 class RequerirRoles:
+    """Dependencia invocable de autorización RBAC que valida si el usuario posee un rol permitido."""
+
     def __init__(self, roles_permitidos: List[str]):
+        """Inicializa el validador normalizando los nombres de roles permitidos a mayúsculas."""
         self.roles_permitidos = [r.upper() for r in roles_permitidos]
 
     def __call__(self, current_user: Usuarios = Depends(get_current_user)) -> Usuarios:
+        """Verifica que el usuario autenticado tenga uno de los roles configurados o lanza HTTP 403."""
         nombre_rol = current_user.rol.nombre.upper() if current_user.rol else ""
         if nombre_rol not in self.roles_permitidos:
             raise HTTPException(
