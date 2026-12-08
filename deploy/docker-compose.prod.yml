@@ -27,6 +27,12 @@ services:
     restart: unless-stopped
     env_file:
       - ../.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://ads_app:${POSTGRES_PASSWORD}@postgres:5432/obras_publicas_prod
+      # En piloto con Docker usar SAT_API_URL=http://host.docker.internal:8002 en .env;
+      # en producción apuntar a la URL HTTPS del proveedor oficial de e.firma SAT.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -44,7 +50,7 @@ services:
     depends_on:
       - backend
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx.docker.conf:/etc/nginx/conf.d/default.conf:ro
       - /var/www/ads-frontend:/var/www/ads-frontend:ro
       - /etc/ssl/ads:/etc/ssl/ads:ro
     networks:

@@ -7,7 +7,7 @@ After=network.target postgresql.service
 Requires=postgresql.service
 
 [Service]
-Type=notify
+Type=simple
 User=adsapp
 Group=adsapp
 WorkingDirectory=/opt/ads/ADS_Api_Back
