@@ -47,6 +47,7 @@ class ExportacionEstimacionService:
         fmt_num = "#,##0.00"
 
         def _fmt_fecha(f: Optional[date]) -> str:
+            """Representa una fecha en formato ISO o N/A si no está disponible."""
             return f.isoformat() if f else "N/A"
 
         ws.merge_cells("A1:J1")
@@ -117,12 +118,14 @@ class ExportacionEstimacionService:
         fila_inicio_det = 25
         fila_fin_det = fila_inicio_det + len(caratula.detalles) - 1
 
+        # Con conceptos, calcular el bruto sumando sus importes; sin conceptos, usar el bruto de la carátula.
         formula_importe_est = (
             f"=SUM(I{fila_inicio_det}:I{fila_fin_det})"
             if caratula.detalles
             else float(caratula.importe_estimado)
         )
 
+        # Bloque contractual: acumulados, saldo por estimar y saldo del anticipo del ejercicio.
         filas_izq = [
             (14, "Importe del contrato", float(caratula.monto_contrato), False),
             (15, "Acumulado anterior", float(caratula.acumulado_anterior), False),
@@ -145,6 +148,7 @@ class ExportacionEstimacionService:
                 ws[f"A{fila}"].fill = fill_total
                 ws[f"E{fila}"].fill = fill_total
 
+        # Bloque de cálculo: amortización, IVA, retenciones y alcance líquido.
         filas_der = [
             (14, "Importe de esta estimación", "=E16", False),
             (15, "Amortización de anticipo", float(caratula.amortizacion_actual), False),
@@ -239,6 +243,7 @@ class ExportacionEstimacionService:
         for i, ancho in enumerate(anchos_car, start=1):
             ws.column_dimensions[get_column_letter(i)].width = ancho
 
+        # La segunda hoja presenta el resumen de la estimación.
         ws_p = wb.create_sheet(title="Hoja Portada")
         ws_p.merge_cells("A1:F1")
         ws_p["A1"] = "PORTADA DE ESTIMACIÓN DE OBRA PÚBLICA"
@@ -298,6 +303,7 @@ class ExportacionEstimacionService:
         for i, ancho in enumerate(anchos_por, start=1):
             ws_p.column_dimensions[get_column_letter(i)].width = ancho
 
+        # Guardar en memoria para devolver el archivo sin escribirlo en disco.
         buffer = BytesIO()
         wb.save(buffer)
         buffer.seek(0)

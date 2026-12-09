@@ -36,6 +36,7 @@ from app.core.storage import (
 from app.models_base import FacturacionEstimacion, Usuarios
 from . import models, service
 
+# Las rutas se agrupan bajo el prefijo /estimaciones y aparecen juntas en Swagger.
 router = APIRouter(
     prefix="/estimaciones",
     tags=["03. Estimaciones, Revisión Técnica, CFDI y Pagos"]
@@ -336,6 +337,7 @@ def subir_factura_cfdi(
             detail="El monto de la factura debe ser mayor a cero.",
         )
 
+    # Separar los archivos fiscales por obra después de comprobar la participación del usuario.
     subcarpeta = f"cfdi/obra_{est.id_obra}"
     ruta_pdf, _ = guardar_archivo_local(
         file=archivo_pdf,
@@ -357,6 +359,7 @@ def subir_factura_cfdi(
             ruta_xml=ruta_xml,
         )
         return service.FacturacionPagoService.adjuntar_cfdi(session, factura_in)
+    # Si falla la carga XML o el registro del CFDI, eliminar los archivos guardados antes de propagar el error.
     except Exception:
         eliminar_archivo_silencioso(ruta_pdf)
         if ruta_xml:
