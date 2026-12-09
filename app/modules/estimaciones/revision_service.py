@@ -47,6 +47,7 @@ class RevisionEstimacionService:
 
     @staticmethod
     def _obra_tiene_ensayo_rechazado(session: Session, id_obra: int) -> bool:
+        """Indica si la obra presenta alguna advertencia por ensayos de laboratorio rechazados."""
         return len(obtener_advertencias_calidad_obra(session, id_obra)) > 0
 
     @staticmethod
@@ -66,6 +67,7 @@ class RevisionEstimacionService:
                 detail="La estimación debe estar en estado EN_REVISION para emitir dictamen.",
             )
 
+        # La firma vincula el dictamen con el identificador y la versión revisada.
         sello = revalidar_credenciales_y_firmar_sat(
             correo_confirmacion=dictamen_in.correo_confirmacion,
             password_confirmacion=dictamen_in.password_confirmacion,
@@ -94,6 +96,7 @@ class RevisionEstimacionService:
                 fecha_recepcion=estimacion.fecha_presentacion,
             )
 
+        # El rechazo requiere una observación detallada y deja el monto autorizado en cero.
         if dictamen_in.estatus_dictamen == "RECHAZADA":
             if (
                 not dictamen_in.observaciones_rechazo
@@ -169,6 +172,7 @@ class RevisionEstimacionService:
                 )
             ).all()
         )
+        # Sumar los montos netos previamente aprobados (sin contar esta estimación) y el nuevo monto.
         acumulado_financiero = (
             sum((r.monto_autorizado_neto for r in revs_aprob_previas), Decimal("0.00"))
             + monto_aut_neto
@@ -177,6 +181,7 @@ class RevisionEstimacionService:
             (acumulado_financiero / obra.presupuesto_total) * Decimal("100.00")
         )
 
+        # Candado físico-financiero: impedir autorizar un porcentaje financiero superior al físico.
         if nuevo_pct_fin > pct_fisico_real:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -286,6 +291,7 @@ class RevisionEstimacionService:
         for r in pendientes:
             est = session.get(Estimaciones, r.id_estimacion)
             dias = (hoy - r.fecha_recepcion).days
+            # Semáforo: verde antes de 10 días, amarillo desde 10 y rojo desde 15 días.
             restantes = 15 - dias
             if dias >= 15:
                 nivel = "CRITICA_VENCIDA (ROJA)"
@@ -361,6 +367,7 @@ class RevisionEstimacionService:
                 )
             ).all()
         )
+        # Comprobar que los montos aprobados no superen el techo del contrato o presupuesto.
         acumulado_neto = sum((r.monto_autorizado_neto for r in revs_aprob), Decimal("0.00"))
         if acumulado_neto > techo:
             raise HTTPException(

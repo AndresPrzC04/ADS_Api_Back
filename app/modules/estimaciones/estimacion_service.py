@@ -63,6 +63,7 @@ class EstimacionService:
 
     @staticmethod
     def _obtener_estatus_id(session: Session, ambito: str, clave: str) -> int:
+        """Resuelve el identificador de un estatus a partir del ámbito y la clave del catálogo institucional."""
         return obtener_estatus_id(
             session,
             ambito,
@@ -76,6 +77,16 @@ class EstimacionService:
         monto_amortizacion: Decimal,
         retencion_atraso: Decimal,
     ) -> Tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
+        """Calcula los importes de una estimación con redondeo a dos decimales.
+
+        El IVA se calcula sobre bruto menos amortización; la retención SFP
+        se aplica sobre el bruto. Rechaza amortizaciones superiores al bruto
+        y resultados netos negativos mediante HTTP 400.
+
+        Returns:
+            Tupla (bruto, amortización, IVA, retención por atraso,
+            retención SFP, neto), en ese orden.
+        """
         bruto = redondear_2(monto_bruto)
         amort = redondear_2(monto_amortizacion)
         ret_atraso = redondear_2(retencion_atraso)
@@ -86,6 +97,7 @@ class EstimacionService:
                 detail="El monto de amortización no puede ser mayor al monto bruto de la estimación.",
             )
 
+        # Base del IVA: importe después de amortizar; base de SFP: importe bruto.
         iva = redondear_2((bruto - amort) * TASA_IVA)
         ret_sfp = redondear_2(bruto * TASA_RETENCION_SFP)
         neto = redondear_2(bruto - amort + iva - ret_atraso - ret_sfp)
@@ -105,6 +117,19 @@ class EstimacionService:
         clave_tipo_estimacion: Optional[str] = None,
         id_estimacion_excluir: Optional[int] = None,
     ) -> Decimal:
+        """Valida conceptos, cantidades autorizadas y correspondencia con el tipo de estimación.
+
+        Excluye estimaciones rechazadas y, al editar, el identificador indicado
+        en id_estimacion_excluir para evitar contabilizar dos veces el detalle.
+        Comprueba los topes por tipo y el tope acumulado del concepto.
+
+        Returns:
+            Importe bruto calculado con las cantidades y precios unitarios registrados.
+
+        Raises:
+            HTTPException: 400 por duplicados, tipo incompatible o exceso de
+                volumen; 404 si el concepto no pertenece a la obra.
+        """
         id_rech = EstimacionService._obtener_estatus_id(session, "ESTIMACION", "RECHAZADA")
         clave_est = (clave_tipo_estimacion or "").strip().upper()
         vistos: set[int] = set()
@@ -172,6 +197,7 @@ class EstimacionService:
                         ),
                     )
 
+            # Los conceptos de estimaciones rechazadas no consumen el volumen autorizado.
             stmt_prev = (
                 select(EstimacionDetalles)
                 .join(Estimaciones)
@@ -190,6 +216,7 @@ class EstimacionService:
             acumulado_anterior = sum(
                 (p.cantidad_estimada for p in previos), Decimal("0.00")
             )
+            # El límite global combina el volumen presupuestado y los adicionales autorizados.
             tope_cantidad = oc.cantidad_presupuestada + oc.cantidad_adicional_autorizada
 
             if id_tipo_estimacion is not None and clave_est in {
@@ -235,6 +262,7 @@ class EstimacionService:
                     ),
                 )
 
+            # El precio proviene del catálogo de obra, no de un valor enviado por el cliente.
             monto_bruto_calc += redondear_2(item.cantidad_estimada * oc.precio_unitario)
 
         return redondear_2(monto_bruto_calc)
@@ -247,6 +275,16 @@ class EstimacionService:
         id_estimacion_excluir: Optional[int] = None,
         solo_anteriores_a: Optional[Estimaciones] = None,
     ) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
+        """Determina el anticipo disponible y la amortización acumulada.
+
+        Si existe un anticipo del ejercicio fiscal, toma su monto y porcentaje
+        configurado. En caso contrario usa el anticipo contractual y el 10 %.
+        Puede excluir la estimación actual y limitar la consulta a las anteriores.
+
+        Returns:
+            Tupla (monto del anticipo, porcentaje por defecto,
+            amortización acumulada anterior, saldo pendiente de amortizar).
+        """
         contrato = session.exec(
             select(Contratos).where(Contratos.id_obra == id_obra)
         ).first()
@@ -292,6 +330,7 @@ class EstimacionService:
                     )
                 )
             ]
+        # Solo se restringe el acumulado a un ejercicio cuando existe un anticipo anual.
         if filtrar_por_anio:
             otras = [e for e in otras if e.periodo_inicio.year == ejercicio_fiscal]
 
@@ -305,6 +344,12 @@ class EstimacionService:
 
     @staticmethod
     def _enriquecer_estimacion(session: Session, est: Estimaciones) -> models.EstimacionPublic:
+        """Convierte la cabecera persistida en el esquema de respuesta de la API.
+
+        Resuelve claves de catálogos, datos de la última revisión y fecha de
+        modificación a partir de presentación, dictamen y pago. Incluye el
+        motivo de rechazo cuando corresponde y las advertencias de calidad.
+        """
         cat_est = session.get(CatEstatus, est.id_estatus)
         cat_tipo = session.get(CatTipoEstimacion, est.id_tipo_estimacion)
         clave_estatus = cat_est.clave if cat_est else None
@@ -425,6 +470,7 @@ class EstimacionService:
                 status_code=404, detail="Tipo de estimación no encontrado o inactivo."
             )
 
+        # Cuando se envían conceptos, el importe se calcula a partir del detalle.
         if estimacion_in.detalles:
             monto_bruto_base = EstimacionService._validar_y_calcular_detalles(
                 session=session,
@@ -450,6 +496,7 @@ class EstimacionService:
             )
         )
 
+        # Si no se captura amortización, se determina automáticamente según el anticipo disponible.
         if estimacion_in.monto_amortizacion is None:
             amort_sugerida = redondear_2(monto_bruto_base * pct_amort_default)
             monto_amort_input = min(amort_sugerida, saldo_por_amortizar, monto_bruto_base)
@@ -497,6 +544,7 @@ class EstimacionService:
             ).one()
             or 0
         )
+        # El consecutivo se controla de forma independiente por obra y tipo de estimación.
         esperado_num = int(ultimo_num_tipo) + 1
         if estimacion_in.numero_estimacion != esperado_num:
             raise HTTPException(
@@ -507,6 +555,7 @@ class EstimacionService:
                 ),
             )
 
+        # La validación de traslape de periodos se aplica a estimaciones ordinarias.
         if tipo_est.clave == "ORDINARIA":
             ordinarias_previas = list(
                 session.exec(
@@ -588,6 +637,7 @@ class EstimacionService:
                 detail="RNF-SEG-02: Solo se pueden corregir estimaciones en estado BORRADOR o RECHAZADA.",
             )
 
+        # En una actualización parcial, conservar los datos que no se enviaron.
         nuevo_inicio = (
             est_in.periodo_inicio if est_in.periodo_inicio is not None else est.periodo_inicio
         )
@@ -637,6 +687,7 @@ class EstimacionService:
             est.periodo_fin = nuevo_fin
 
         nuevo_bruto = est.monto_bruto
+        # Si se recibe un detalle, recalcularlo excluyendo los registros de la estimación actual.
         if est_in.detalles is not None:
             if est_in.detalles:
                 tipo_est_corr = session.get(CatTipoEstimacion, est.id_tipo_estimacion)
@@ -840,6 +891,7 @@ class EstimacionService:
                 )
             ).all()
         )
+        # Para la carátula, el historial se ordena por consecutivo del mismo tipo o por ID de otros tipos.
         estimaciones_anteriores = [
             e for e in otras_obra
             if (
@@ -859,6 +911,7 @@ class EstimacionService:
             sum((e.monto_bruto for e in estimaciones_anteriores), Decimal("0.00"))
         )
         acumulado_actual = redondear_2(acumulado_anterior + importe_estimado)
+        # El saldo contractual mostrado en la carátula no puede ser negativo.
         saldo_por_estimar = redondear_2(
             max(Decimal("0.00"), monto_contrato - acumulado_actual)
         )
@@ -1044,6 +1097,7 @@ class EstimacionService:
                 detail=f"La estimación en estado '{clave_actual}' no puede enviarse a revisión.",
             )
 
+        # El envío requiere respaldo de un reporte de supervisión firmado dentro del periodo.
         id_rep_firmado = EstimacionService._obtener_estatus_id(session, "REPORTE", "FIRMADO")
         reporte_respaldo = session.exec(
             select(ReporteDiarioSupervision).where(
@@ -1065,6 +1119,7 @@ class EstimacionService:
         pct_fisico_vigente = DirectivoFiniquitoService.obtener_ultimo_avance_fisico(
             session, obra.id_obra
         )
+        # Convertir el porcentaje físico vigente en un importe comparable con los montos brutos.
         importe_fisico_equivalente = redondear_2(
             (pct_fisico_vigente / Decimal("100.00")) * obra.presupuesto_total
         )
@@ -1091,6 +1146,7 @@ class EstimacionService:
                 ),
             )
 
+        # Un reenvío tras observaciones o rechazo abre una nueva versión de subsanación.
         if clave_actual in {"RECHAZADA", "OBSERVADA"}:
             est.version_subsanacion += 1
 
@@ -1131,6 +1187,7 @@ class EstimacionService:
         id_sup_obra = asig_sup.id_usuario if asig_sup else superintendente.id_usuario
         id_est_pend = EstimacionService._obtener_estatus_id(session, "REVISION", "PENDIENTE")
 
+        # Evitar duplicar la revisión pendiente de una misma versión.
         rev_existente = session.exec(
             select(RevisionEstimaciones).where(
                 RevisionEstimaciones.id_estimacion == est.id_estimacion,

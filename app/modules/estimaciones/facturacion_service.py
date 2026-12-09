@@ -46,6 +46,7 @@ class FacturacionPagoService:
         validar_formato_y_tamano_archivo(factura_in.ruta_pdf, (".pdf",))
         validar_formato_y_tamano_archivo(factura_in.ruta_xml, (".xml",))
 
+        # Una estimación no puede registrar más de un CFDI.
         existente_est = session.exec(
             select(FacturacionEstimacion).where(
                 FacturacionEstimacion.id_estimacion == factura_in.id_estimacion
@@ -56,6 +57,7 @@ class FacturacionPagoService:
                 status_code=400, detail="Esta estimación ya cuenta con CFDI registrado."
             )
 
+        # El folio fiscal tampoco puede reutilizarse en otra estimación.
         existente_uuid = session.exec(
             select(FacturacionEstimacion).where(
                 FacturacionEstimacion.folio_fiscal == factura_in.folio_fiscal
@@ -66,6 +68,7 @@ class FacturacionPagoService:
                 status_code=400, detail="RN-SUPT-06.1: El folio fiscal (UUID) ya está registrado."
             )
 
+        # Tomar como referencia la revisión de la versión actual; si no existe, usar el neto de la cabecera.
         rev_aprobada = session.exec(
             select(RevisionEstimaciones).where(
                 RevisionEstimaciones.id_estimacion == estimacion.id_estimacion,
@@ -76,6 +79,7 @@ class FacturacionPagoService:
             rev_aprobada.monto_autorizado_neto if rev_aprobada else estimacion.monto_neto
         )
 
+        # Validar la igualdad al centavo entre el importe fiscal y el neto autorizado.
         if redondear_2(factura_in.monto_factura) != redondear_2(monto_esperado):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -117,6 +121,7 @@ class FacturacionPagoService:
                 detail="No se puede liquidar una estimación que aún no cuenta con su factura CFDI (PDF y XML).",
             )
 
+        # Este registro de liquidación exige el importe completo de la factura, no un pago parcial.
         if redondear_2(pago_in.monto_pagado) != redondear_2(factura.monto_factura):
             raise HTTPException(
                 status_code=400,
@@ -140,6 +145,7 @@ class FacturacionPagoService:
         session.commit()
         session.refresh(nuevo_pago)
 
+        # Tras registrar la liquidación, actualizar el corte de avance de la obra.
         DirectivoFiniquitoService.registrar_corte_avance(
             session=session,
             id_obra=estimacion.id_obra,
@@ -147,6 +153,7 @@ class FacturacionPagoService:
             fecha_corte=pago_in.fecha_pago,
         )
 
+        # Registrar el evento de pago con usuario, obra, folio e IP de origen.
         AuditoriaService.registrar_evento(
             session=session,
             id_usuario=usuario.id_usuario,

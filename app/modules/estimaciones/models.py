@@ -23,6 +23,7 @@ from sqlmodel import Field, SQLModel
 # 1. ESQUEMAS DE REVISIÓN TÉCNICA Y PLAZOS DE 15 DÍAS (RF-SUP-02, RF-SUP-06)
 # =====================================================================
 class DictamenRevisionInput(SQLModel):
+    """Solicitud del Supervisor para aprobar o rechazar una versión con confirmación de credenciales. El servicio exige motivo si se rechaza y comprueba el monto autorizado."""
     estatus_dictamen: Literal["APROBADA", "RECHAZADA"]
     correo_confirmacion: str
     password_confirmacion: str = Field(min_length=1)
@@ -31,6 +32,7 @@ class DictamenRevisionInput(SQLModel):
 
 
 class RevisionEstimacionPublic(SQLModel):
+    """Respuesta con el dictamen de una versión, fechas, monto autorizado, sello y advertencias de calidad."""
     id_revision: int
     id_estimacion: int
     id_supervisor: int
@@ -47,6 +49,7 @@ class RevisionEstimacionPublic(SQLModel):
 
 
 class AlertaPlazoRevisionPublic(SQLModel):
+    """Respuesta de seguimiento de una revisión pendiente: días transcurridos, restantes y nivel de alerta."""
     id_revision: int
     id_estimacion: int
     id_obra: int
@@ -63,11 +66,13 @@ class AlertaPlazoRevisionPublic(SQLModel):
 # 2. ESQUEMAS DE FACTURACIÓN CFDI Y PAGO LIQUIDADO (RF-SUPT-06, RF-RES-03)
 # =====================================================================
 class AutorizacionPagoInput(SQLModel):
+    """Credenciales de confirmación del Residente para firmar la autorización de pago."""
     correo_confirmacion: str
     password_confirmacion: str = Field(min_length=1)
 
 
 class FacturacionEstimacionCreate(SQLModel):
+    """Datos para vincular un CFDI a la estimación: folio fiscal, importe positivo y rutas PDF/XML."""
     id_estimacion: int
     folio_fiscal: str = Field(max_length=100)
     monto_factura: Decimal = Field(gt=0)
@@ -76,6 +81,7 @@ class FacturacionEstimacionCreate(SQLModel):
 
 
 class FacturacionEstimacionPublic(SQLModel):
+    """Datos de la factura registrada, incluida su fecha de carga y las rutas de sus archivos."""
     id_factura: int
     id_estimacion: int
     folio_fiscal: str
@@ -86,6 +92,7 @@ class FacturacionEstimacionPublic(SQLModel):
 
 
 class EstimacionPagadaCreate(SQLModel):
+    """Solicitud de registro manual de liquidación: folio, monto positivo y fecha de pago."""
     id_estimacion: int
     folio_estimacion: str = Field(max_length=100)
     monto_pagado: Decimal = Field(gt=0)
@@ -93,6 +100,7 @@ class EstimacionPagadaCreate(SQLModel):
 
 
 class EstimacionPagadaPublic(SQLModel):
+    """Resultado del registro de pago, con estatus, folio, monto y fecha."""
     id_estimacion: int
     id_estatus_pago: int
     folio_estimacion: str
@@ -104,11 +112,13 @@ class EstimacionPagadaPublic(SQLModel):
 # 3. ESQUEMAS DE ESTIMACIÓN (CABECERA, DETALLES, SUBSANACIÓN Y CARÁTULA) (RF-SUPT-03, RF-SUPT-07)
 # =====================================================================
 class EstimacionDetalleCreate(SQLModel):
+    """Concepto de obra y cantidad positiva a estimar. El precio unitario se obtiene del catálogo en el servicio."""
     id_obra_concepto: int
     cantidad_estimada: Decimal = Field(gt=0)
 
 
 class EstimacionDetallePublic(SQLModel):
+    """Detalle persistido de un concepto y la cantidad incluida en la estimación."""
     id_estimacion_detalle: int
     id_estimacion: int
     id_obra_concepto: int
@@ -116,6 +126,7 @@ class EstimacionDetallePublic(SQLModel):
 
 
 class EstimacionCreate(SQLModel):
+    """Datos para crear un borrador: obra, tipo, consecutivo, periodo, montos y conceptos. El servicio calcula los totales y aplica las reglas de negocio."""
     id_obra: int
     id_tipo_estimacion: int
     numero_estimacion: int = Field(gt=0)
@@ -138,6 +149,7 @@ class EstimacionUpdate(SQLModel):
 
 
 class EstimacionPublic(SQLModel):
+    """Cabecera de una estimación con montos, versión de subsanación, claves de catálogo y datos de seguimiento."""
     id_estimacion: int
     id_obra: int
     id_superintendente: int
@@ -162,6 +174,7 @@ class EstimacionPublic(SQLModel):
 
 
 class EstimacionPublicDetalle(EstimacionPublic):
+    """Amplía la cabecera con conceptos, historial de revisiones, factura y pago, cuando existen."""
     detalles: List[EstimacionDetallePublic] = Field(default_factory=list)
     revisiones: List[RevisionEstimacionPublic] = Field(default_factory=list)
     facturacion: Optional[FacturacionEstimacionPublic] = None
@@ -169,6 +182,7 @@ class EstimacionPublicDetalle(EstimacionPublic):
 
 
 class EstimacionCaratulaDetallePublic(SQLModel):
+    """Renglón de la carátula con cantidades acumuladas, saldo, precio unitario e importe del concepto."""
     id_obra_concepto: int
     clave_concepto: str
     descripcion: str
@@ -182,6 +196,7 @@ class EstimacionCaratulaDetallePublic(SQLModel):
 
 
 class EstimacionCaratulaPublic(SQLModel):
+    """Carátula calculada que reúne datos de obra, contrato, contratista, anticipo fiscal, totales y desglose de conceptos."""
     # Datos de la obra
     nombre_obra: str
     lugar_obra: Optional[str] = None
