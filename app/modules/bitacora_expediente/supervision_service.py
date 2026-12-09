@@ -1,10 +1,13 @@
-"""Servicio de reportes diarios de supervisión, incidentes, avances físicos y control de calidad.
+"""Servicio de administracion de reportes de supervision, seguimiento de incidentes y control
+   calidad de las obras.
 
 Contexto del módulo:
-    Implementa `RF-SUP-03` y `RF-SUP-04`: ciclo `BORRADOR -> ENVIADO -> FIRMADO` con mínimo
-    de 5 fotografías al enviar/firmar, progresividad estricta sin retrocesos y precisión de
-    2 decimales en `porcentaje_avance_reportado`, generación de cortes oficiales en
-    `Avances_Fisicos` al firmar vía SAT, seguimiento de incidentes y pruebas de laboratorio.
+    Gestiona la informacion de los reportes diarios de supervisión, incluyendo su creacion,
+    actualizacion, envio y firma electronica.
+    Tambien controla el seguimiento de incidentes y el registro de resultados de pruebas de
+    laboratorio.
+    Aplica validaciones sobre el avance fisico reportado, los estados de los registros, las
+    evidencias adjuntas y los dictamenes de calidad para mantener la informacion consistente.
 
 Clases contenidas:
     - `SupervisionCalidadService`: Gestión de reportes diarios, estatus de incidentes y
