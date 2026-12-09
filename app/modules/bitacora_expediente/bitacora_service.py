@@ -479,6 +479,8 @@ class BitacoraService:
                     obra.id_estatus = est_eje.id_estatus
                     session.add(obra)
 
+    # Actualiza el estado de la obra y del contrato cuando se registra una nota de tipo CIERRE.
+
             elif clave_tipo == "CIERRE":
                 est_cerrada = obtener_estatus_por_clave(
                     session, "OBRA", "FINIQUITADA", obligatorio=False
@@ -498,6 +500,9 @@ class BitacoraService:
 
         session.commit()
         session.refresh(nota)
+
+# Registra la firma electronica en el historial de auditoria para mantener un seguimiento de las
+# acciones realizadas.
 
         AuditoriaService.registrar_evento(
             session=session,
@@ -544,6 +549,7 @@ class EvidenciaService:
                 detail="Debe vincular la evidencia exactamente a una nota de bitácora (id_nota) o a un reporte de supervisión (id_reporte), no a ambos.",
             )
 
+# Comprueba que la nota exista, que su bitacora siga abierta y que todavia permita agregar evidencias.
         if id_nota is not None:
             nota = session.get(BitacoraNotas, id_nota)
             if not nota:
@@ -561,6 +567,7 @@ class EvidenciaService:
                 )
             return nota.id_obra
 
+#Comprueba que el reporte exista y que no se encuentre firmado antes de permitir agregar una evidencia.
         assert id_reporte is not None
         reporte = session.get(ReporteDiarioSupervision, id_reporte)
         if not reporte:
@@ -614,6 +621,8 @@ class EvidenciaService:
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="RN-SUPT-05.3 / RNF-SEG-02: Prohibido eliminar evidencias de una nota de bitácora ya firmada.",
                     )
+
+# Para las evidencias de reportes, verifica que el registro no este enviado ni firmado antes de permitir su eliminacion.
         elif ev.id_reporte is not None:
             reporte = session.get(ReporteDiarioSupervision, ev.id_reporte)
             if reporte:
@@ -627,7 +636,7 @@ class EvidenciaService:
                         f"en estado BORRADOR (estatus actual: {est_rep.clave})."
                     ),
                 )
-
+# Elimina el registro de evidencia una vez que se cumplen las condiciones necesarias para realizar la operacion.
         session.delete(ev)
         session.commit()
         return {"detalle": f"Evidencia {id_evidencia} eliminada correctamente."}
