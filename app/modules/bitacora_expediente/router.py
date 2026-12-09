@@ -1,10 +1,12 @@
-"""Router FastAPI del módulo de Bitácora Multifirma, Reportes Diarios, Evidencias y Calidad.
+""" (Router FastAPI) Rutas de acceso para la gestion de bitacora, evidencias, reportes diarios
+    de supervision y control de calidad.
 
 Contexto del módulo:
-    Expone bajo `/api/v1/bitacora-expediente` los endpoints para creación, edición sin firmas
-    y multifirma SAT de notas de bitácora, carga y eliminación controlada de evidencias
-    fotográficas, ciclo completo de reportes diarios de supervisión (`BORRADOR`/`ENVIADO`/
-    `FIRMADO`), semáforo de incidentes y carga de ensayos de laboratorio.
+    Expone los endpoints del modulo mediante FastAPI, permitiendo realizar operaciones de 
+    creacion, consulta, actualizacion, firma y eliminacion de registros relacionados con 
+    las obras.
+    Las rutas tambien verifican la participacion y los permisos del usuario, reciben los
+    datos de entrada y delegan las operaciones correspondientes a los servicios del modulo.
 
 Documentación OpenAPI:
     Cada ruta declara explícitamente sus posibles códigos de fallo HTTP (`400`, `401`,
