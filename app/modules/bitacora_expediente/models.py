@@ -23,6 +23,9 @@ from sqlmodel import Field, SQLModel
 # =====================================================================
 # 1. EVIDENCIA FOTOGRÁFICA ADJUNTA (Vinculada a Bitácora o a Reporte de Supervisión)
 # =====================================================================
+
+  # Define los datos necesarios para registrar y consultar archivos adjuntos
+  # relacionados con notas o reportes de supervision.
 class EvidenciaAdjuntaCreate(SQLModel):
     id_nota: Optional[int] = None
     id_reporte: Optional[int] = None
@@ -90,6 +93,9 @@ class BitacoraNotaPublic(SQLModel):
 # =====================================================================
 # 3. CONTROL DE CALIDAD Y PRUEBAS DE LABORATORIO (Tabla 3NF: Control_Calidad_Pruebas)
 # =====================================================================
+
+   # Establece la informacion de los ensayos de laboratorio, incluyendo
+   # su resultado, fecha de muestreo y dictamen de calidad.
 class ControlCalidadPruebaCreate(SQLModel):
     id_obra_concepto: int
     id_tipo_ensayo: int
@@ -113,6 +119,9 @@ class ControlCalidadPruebaPublic(SQLModel):
 # =====================================================================
 # 4. REPORTE DIARIO DE SUPERVISIÓN E INCIDENTES (RF-SUP-03)
 # =====================================================================
+
+   # Agrupa los modelos utilizados para registrar incidentes,
+   # actualizar su seguimiento y consultar su informacion.
 class ReporteIncidenteInput(SQLModel):
     suceso: str
     accion_solucion: Optional[str] = None
@@ -135,7 +144,7 @@ class ReporteIncidentePublic(SQLModel):
 
 from app.core.domain_helpers import validar_max_dos_decimales
 
-
+# Aplica la validacion del porcentaje de avance fisico para limitar la cantidad de decimales permitidos.
 def _validar_dos_decimales_estricto(v: Optional[Decimal]) -> Optional[Decimal]:
     return validar_max_dos_decimales(v, "porcentaje de avance físico reportado")
 
