@@ -198,7 +198,10 @@ def subir_evidencias_adjuntas(
         subcarpeta=f"evidencias/obra_{id_obra}",
         extensiones_permitidas=EXTENSIONES_EVIDENCIAS,
     )
+
+# Prepara la lista de evidencias que se registraran despues de guardar los archivos correspondientes.
     creadas: List[EvidenciaAdjunta] = []
+# Registra las evidencias en la base de datos y conserva la relacion de cada archivo con su nota o reporte.
     try:
         for ruta_rel, nombre_orig in guardados:
             ev = EvidenciaAdjunta(
@@ -213,12 +216,15 @@ def subir_evidencias_adjuntas(
         for ev in creadas:
             session.refresh(ev)
         return creadas
+# En caso de error, revierte los cambios de la base de datos y elimina los archivos que se habian guardado.
     except Exception:
         session.rollback()
         for ruta_rel, _ in guardados:
             eliminar_archivo_silencioso(ruta_rel)
         raise
-
+#===============================================
+# CONSULTA DE EVIDENCIAS DE BITACORA Y REPORTES
+#===============================================
 
 @router.get(
     "/notas/{id_nota}/evidencias",
@@ -239,6 +245,8 @@ def listar_evidencias_nota(
     response_model=List[models.EvidenciaAdjuntaPublic],
     responses=respuestas_error(401, 403),
 )
+
+# Consulta las evidencias asociadas a un reporte diario mediante su identificador.
 def listar_evidencias_reporte(
     id_reporte: int,
     session: Session = Depends(get_session),
@@ -269,6 +277,8 @@ def eliminar_evidencia_adjunta(
 
 
 # --- 3. Reporte Diario de Supervisión con Ciclo de Firma y Avance Físico (RF-SUP-03) ---
+   # Permite iniciar un reporte diario de supervision en estado
+   # Borrador, verificando la participacion del supervisor en la obra.
 @router.post(
     "/reportes-diarios",
     response_model=models.ReporteDiarioSupervisionPublic,
@@ -316,6 +326,8 @@ def actualizar_reporte_sin_firma(
         },
     ),
 )
+
+# Verifica las condiciones necesarias para enviar el reporte, incluyendo las evidencias fotograficas y el avance fisico.
 def enviar_reporte_supervision(
     id_reporte: int,
     session: Session = Depends(get_session),
@@ -457,6 +469,8 @@ def subir_prueba_calidad(
             url_reporte_laboratorio=ruta_pdf,
         )
         return service.SupervisionCalidadService.registrar_prueba_calidad(session, prueba_in)
+# Si ocurre un error durante el registro, elimina el archivo guardado para evitar conservar documentos
+# sin relacion valida.
     except Exception:
         eliminar_archivo_silencioso(ruta_pdf)
         raise
