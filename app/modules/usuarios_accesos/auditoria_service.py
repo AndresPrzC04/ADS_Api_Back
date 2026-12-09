@@ -29,8 +29,7 @@ from . import models
 
 
 class AuditoriaService:
-    """Gestiona el registro y consulta de la bitácora inmutable de auditoría en 3NF (RNF-SEG-03)."""
-
+   
     @staticmethod
     def registrar_evento(
         session: Session,
@@ -42,6 +41,9 @@ class AuditoriaService:
         ip_origen: str = "127.0.0.1",
     ) -> AuditoriaLogs:
         """Registra un evento de auditoría resolviendo o creando su catálogo en Tipo_Accion."""
+        # --- Bloque 1: Resolución de la acción en el catálogo Tipo_Accion ---
+        # Si la clave de acción ya existe se reutiliza; si no, se da de alta al vuelo para
+        # que ningún evento quede sin nombre legible (RNF-SEG-03).
         accion = session.exec(
             select(TipoAccion).where(TipoAccion.accion_ejecutada == accion_ejecutada)
         ).first()
@@ -55,6 +57,9 @@ class AuditoriaService:
             session.add(accion)
             session.commit()
             session.refresh(accion)
+        # --- Bloque 2: Inserción del evento con timestamp UTC ---
+        # Se usa UTC para que el registro sea comparable sin importar la zona del servidor.
+        # El evento es instantáneo, por lo que inicio y cierre comparten la misma marca.
 
         ahora = datetime.now(timezone.utc)
         nuevo_log = AuditoriaLogs(
@@ -75,6 +80,8 @@ class AuditoriaService:
         session: Session, skip: int = 0, limit: int = 20
     ) -> List[models.AuditoriaLogPublic]:
         """Consulta paginada de registros de auditoría enriquecidos con el nombre legible de la acción."""
+        # Se une Auditoria_Logs con Tipo_Accion para obtener el nombre de la acción en una
+        # sola consulta, y se pagina en el servidor con offset/limit.
         filas = list(
             session.exec(
                 select(AuditoriaLogs, TipoAccion)
@@ -84,6 +91,8 @@ class AuditoriaService:
                 .limit(limit)
             ).all()
         )
+        # --- Transformación al esquema público ---
+        # Si la acción no tiene clave específica se muestra su categoría general.
         return [
             models.AuditoriaLogPublic(
                 id_log=log.id_log,
@@ -100,7 +109,13 @@ class AuditoriaService:
 
 
 class DiccionarioCorreoService:
-    """Administra el diccionario de correos y dominios autorizados institucionales y de contratistas."""
+    
+    # Administra el diccionario de correos y dominios autorizados institucionales y de contratistas.
+    #
+    # Cada entrada de `Cat_Correos_Autorizados` es de tipo `CORREO` (una dirección completa) o
+    # `DOMINIO` (p. ej. `gob.mx`). Las entradas sin `id_contratista` son institucionales y
+    # habilitan a Administrador, Directivo, Residente y Supervisor; las que tienen
+    # `id_contratista` pertenecen a una empresa contratista y habilitan al Superintendente.
 
     @staticmethod
     def registrar_entrada(
@@ -162,7 +177,16 @@ class DiccionarioCorreoService:
     def listar_entradas(
         session: Session, id_contratista: Optional[int] = None, solo_activos: bool = True
     ) -> List[CatCorreosAutorizados]:
-        """Lista las entradas del diccionario de correos y dominios autorizados."""
+               # Lista las entradas del diccionario de correos y dominios autorizados.
+        #
+        # Args:
+        #     session: Sesión activa de base de datos.
+        #     id_contratista: Si se indica, filtra las entradas de esa empresa contratista.
+        #     solo_activos: Si es `True` (default), excluye las entradas dadas de baja.
+        #
+        # Returns:
+        #     Lista de entradas que cumplen los filtros.
+        # La consulta se arma de forma incremental: cada filtro solo se agrega si aplica.
         stmt = select(CatCorreosAutorizados)
         if solo_activos:
             stmt = stmt.where(col(CatCorreosAutorizados.activo).is_(True))

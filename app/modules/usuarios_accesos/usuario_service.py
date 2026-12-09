@@ -31,6 +31,8 @@ from app.models_base import (
 from . import models
 from .auditoria_service import AuditoriaService, DiccionarioCorreoService
 
+# Roles con facultades firmantes: necesitan RFC porque firman notas de bitácora,
+# dictámenes y autorizaciones a través del simulador SAT (RN-ADM-01.12, RF-BIT-02).
 ROLES_RFC_OBLIGATORIO = {"RESIDENTE", "SUPERVISOR", "SUPERINTENDENTE"}
 RFC_PATRON = re.compile(r"^[A-Z0-9]{12,13}$")
 
@@ -40,6 +42,14 @@ class UsuarioService:
 
     @staticmethod
     def _contar_admins_activos(session: Session) -> int:
+            # Cuenta los usuarios activos con rol ADMINISTRADOR.
+        #
+        # Se usa para la regla de quórum (RN-ADM-01.5): si el resultado es 1, ese último
+        # Administrador no puede ser suspendido ni cambiar de rol, para que el sistema
+        # nunca quede sin alguien que lo administre (RF-SYS-02).
+        #
+        # Returns:
+        #     Número de Administradores activos.
         return session.exec(
             select(func.count(col(Usuarios.id_usuario)))
             .join(RolUsuario)
@@ -53,6 +63,24 @@ class UsuarioService:
         nombre_rol: str,
         id_usuario_excluir: Optional[int] = None,
     ) -> Optional[str]:
+         # Normaliza el RFC y valida obligatoriedad, formato y unicidad (RN-ADM-01.12).
+        #
+        # Args:
+        #     session: Sesión activa de base de datos.
+        #     rfc_raw: RFC tal como llegó en la petición (puede ser None o cadena vacía).
+        #     nombre_rol: Rol que tendrá el usuario; define si el RFC es obligatorio.
+        #     id_usuario_excluir: En una edición, id del propio usuario para que su RFC
+        #         actual no se detecte como duplicado.
+        #
+        # Returns:
+        #     El RFC en mayúsculas y sin espacios, o None si no aplica.
+        #
+        # Raises:
+        #     HTTPException 400: Si falta en un rol firmante, no cumple el formato o ya existe.
+
+        # --- Bloque 1: Normalización ---
+        # Se quitan espacios y se pasa a mayúsculas; una cadena vacía se trata como "sin RFC".
+        
         rfc_norm: Optional[str] = None
         if rfc_raw is not None:
             limpio = rfc_raw.strip().upper()

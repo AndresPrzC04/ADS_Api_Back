@@ -42,8 +42,11 @@ router = APIRouter(
     tags=["01. Administración: Usuarios, Diccionario de Correos, Asignaciones, Catálogos y Auditoría"]
 )
 
-
+# =====================================================================================
 # --- 1. Autenticación OAuth2 / JWT (RNF-SEG-05: 20 minutos) ---
+# Emisión del token de acceso y consulta del perfil propio. La vigencia del JWT se
+# configura en `.env` y su validación ocurre en `get_current_user` (app.core.dependencies).
+# =====================================================================================
 @router.post(
     "/login",
     response_model=models.TokenResponse,
@@ -63,23 +66,32 @@ def login_oauth2(
     session: Session = Depends(get_session)
 ):
     """Autentica al usuario con correo y contraseña, emite un JWT y registra el ingreso en auditoría."""
+    # Endpoint público (sin token). Recibe el formulario estándar OAuth2, donde el campo
+    # `username` contiene el correo del usuario.
+
+    # --- Bloque 1: Búsqueda del usuario por correo normalizado ---
+    # Se normaliza a minúsculas porque el correo es único e irrepetible (RN-ADM-01.1).
     usuario = session.exec(
         select(Usuarios).where(Usuarios.correo == form_data.username.strip().lower())
     ).first()
-
+    #--- Bloque 2: Verificación de credenciales ---
+    # Se compara la contraseña contra el hash bcrypt (RN-ADM-01.2). El mensaje es el mismo
+    # si falla el correo o la contraseña para no revelar qué cuentas existen.
     if not usuario or not verify_password(form_data.password, usuario.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Correo electrónico o contraseña incorrectos.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-
+  # --- Bloque 3: Bloqueo de cuentas suspendidas (RN-ADM-01.4, RNF-SEG-05) ---
     if not usuario.activo:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="RN-ADM-01.4: La cuenta de usuario se encuentra suspendida o inhabilitada."
         )
-
+    # --- Bloque 4: Emisión del JWT ---
+    # El token lleva el id (`sub`), el correo y el rol único del usuario (RN-ADM-02.1), que
+    # las dependencias de seguridad usan para autorizar cada endpoint.
     nombre_rol = usuario.rol.nombre.upper() if usuario.rol else "SIN_ROL"
     access_token = create_access_token(
         data={
@@ -118,7 +130,11 @@ def obtener_mi_perfil(current_user: Usuarios = Depends(get_current_user)):
     return current_user
 
 
+# =====================================================================================
 # --- 2. Diccionario de Correos y Dominios Autorizados (RN-ADM-01.8 a RN-ADM-01.11) ---
+# Lista blanca de correos y dominios institucionales y de contratistas que se consulta
+# al crear o editar usuarios (RNF-SEG-06). Uso exclusivo del Administrador.
+# =====================================================================================
 @router.post(
     "/catalogos/correos-autorizados",
     response_model=models.CorreoAutorizadoPublic,
@@ -132,6 +148,8 @@ def registrar_correo_o_dominio_autorizado(
     admin: Usuarios = Depends(solo_admin)
 ):
     """Registra un dominio o correo electrónico en el diccionario de accesos autorizados."""
+    # Se toma la IP del cliente para la auditoría y se delega la validación (tipo, unicidad,
+    # contratista activo) a `DiccionarioCorreoService.registrar_entrada`.
     ip = request.client.host if request.client else "127.0.0.1"
     return service.DiccionarioCorreoService.registrar_entrada(session, entrada_in, admin, ip)
 
@@ -169,7 +187,12 @@ def desactivar_correo_autorizado(
     return service.DiccionarioCorreoService.desactivar_entrada(session, id_correo_autorizado, admin, ip)
 
 
+
+# =====================================================================================
 # --- 3. Gestión de Identidad y Ciclo de Vida (RF-ADM-01 y RF-ADM-02) ---
+# Alta, consulta, modificación y suspensión lógica de cuentas. Las reglas de negocio
+# (RFC, quórum de administradores, bloqueo de cambio de rol) viven en `UsuarioService`.
+# =====================================================================================
 @router.get(
     "/roles",
     response_model=List[models.RolUsuarioPublic],
@@ -226,6 +249,8 @@ def modificar_usuario(
     admin: Usuarios = Depends(solo_admin)
 ):
     """Actualiza datos de perfil, rol (si no posee historial) o restablece la contraseña de un usuario."""
+    # PATCH parcial: solo se actualizan los campos enviados. El cambio de rol se bloquea si
+    # el usuario tiene asignaciones o firmas históricas (RN-ADM-02.2).
     ip = request.client.host if request.client else "127.0.0.1"
     return service.UsuarioService.modificar(session, id_usuario, usuario_in, admin, ip)
 
@@ -253,7 +278,12 @@ def suspender_usuario(
     return service.UsuarioService.suspender(session, id_usuario, admin, ip)
 
 
+
+# =====================================================================================
 # --- 4. Asignación de Proyectos y Relevos Operativos (RF-ADM-03) ---
+# Vinculación de la tríada Residente / Supervisor / Superintendente a cada obra, con
+# vacantes y relevos que preservan el historial de responsables (LOPSRM, art. 53).
+# =====================================================================================
 @router.post(
     "/asignaciones",
     response_model=models.ObraAsignacionPublic,
@@ -316,7 +346,16 @@ def listar_asignaciones_por_obra(
     return service.AsignacionObraService.listar_asignaciones_por_obra(session, id_obra)
 
 
+
+# =====================================================================================
 # --- 5. Catálogos Maestros Institucionales en 3NF (RF-ADM-05 y RN-ADM-05.1) ---
+# Tablas paramétricas que usan los demás módulos (catálogo de conceptos, estimaciones,
+# pólizas, bitácora y control de calidad). Patrón común en cada catálogo:
+#     - GET  -> lista solo registros activos (lectura para cualquier cliente).
+#     - POST -> alta por el Administrador, con la clave normalizada a mayúsculas.
+#     - PATCH /desactivar -> baja lógica (`activo = False`) para no romper las llaves
+#       foráneas de registros históricos que ya usan ese valor.
+# =====================================================================================
 @router.get(
     "/catalogos/unidades-medida",
     response_model=List[models.UnidadMedidaPublic],
@@ -537,6 +576,8 @@ def listar_estatus_institucionales(
     session: Session = Depends(get_session)
 ):
     """Lista los estatus activos del catálogo maestro, filtrables opcionalmente por ámbito."""
+    # Validación de existencia y baja lógica (RN-ADM-05.1). Desactivar un estatus que usan
+    # los flujos automáticos (p. ej. EN_EJECUCION) impide que esas transiciones ocurran.
     stmt = select(CatEstatus).where(col(CatEstatus.activo).is_(True))
     if ambito:
         stmt = stmt.where(CatEstatus.ambito == ambito.upper())
@@ -608,7 +649,12 @@ def listar_tipos_ensayo(session: Session = Depends(get_session)):
     return list(session.exec(select(CatTipoEnsayo).where(col(CatTipoEnsayo.activo).is_(True))).all())
 
 
+
+# =====================================================================================
 # --- 6. Consulta de Auditoría (RNF-SEG-03) ---
+# Lectura paginada de `Auditoria_Logs`. Disponible para Administrador y Directivo
+# (matriz de permisos: "Tablero ejecutivo, Reportes PDF/Excel y Auditoría").
+# =====================================================================================
 @router.get(
     "/auditoria",
     response_model=List[models.AuditoriaLogPublic],

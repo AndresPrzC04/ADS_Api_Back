@@ -28,11 +28,22 @@ from app.models_base import (
 )
 from . import models
 from .auditoria_service import AuditoriaService
-
-
+# ============================================================
+# SERVICIO DE ASIGNACIONES OPERATIVAS
+# ============================================================
+# Centraliza las operaciones relacionadas con la asignación de personal
+# operativo a las obras, incluyendo validaciones, relevos, desvinculaciones
+# y evaluación de las condiciones necesarias para iniciar una obra.
 class AsignacionObraService:
     """Gestiona asignaciones operativas, evaluación de activación de obra y relevos (RF-ADM-03)."""
-
+ # ========================================================
+    # EVALUACIÓN DE ACTIVACIÓN DE UNA OBRA
+    # ========================================================
+    # Comprueba si una obra cuenta con los requisitos operativos y
+    # administrativos necesarios para pasar al estado EN_EJECUCION.
+    # Verifica la existencia de la tríada operativa, el contrato y la póliza.
+    # Si la obra no existe o se encuentra en un estado final o suspendido,
+    # conserva la condición correspondiente sin intentar activarla.
     @staticmethod
     def evaluar_activacion_obra(session: Session, id_obra: int) -> str:
         """Evalúa si la obra cumple tríada operativa, contrato y póliza para transitar a EN_EJECUCION."""
@@ -57,7 +68,9 @@ class AsignacionObraService:
                 )
             ).all()
         )
-
+        # Recorre las asignaciones vigentes y obtiene los roles de los usuarios.
+        # Solo considera usuarios existentes, activos y con un rol definido.
+        # Los roles encontrados se almacenan en un conjunto para evitar duplicados.
         roles_presentes = set()
         for a in asignaciones:
             usr = session.get(Usuarios, a.id_usuario)
@@ -72,7 +85,9 @@ class AsignacionObraService:
                 select(Polizas).where(Polizas.id_contrato == contrato.id_contrato)
             ).first()
             tiene_poliza = poliza is not None
-
+        # Si se cumplen todos los requisitos, obtiene el catálogo de estado
+        # EN_EJECUCION, actualiza el estado de la obra y guarda los cambios.
+        # Si no se cumplen, conserva y devuelve el estado que ya tenía la obra.
         if tiene_triada and contrato and tiene_poliza:
             est_eje = obtener_estatus_por_clave(
                 session, "OBRA", "EN_EJECUCION", obligatorio=False
@@ -83,7 +98,14 @@ class AsignacionObraService:
                 session.commit()
                 return "EN_EJECUCION"
         return est_actual.clave if est_actual else "EN_CONFIGURACION"
-
+    # ========================================================
+    # ENRIQUECIMIENTO DE LOS DATOS DE UNA ASIGNACIÓN
+    # ========================================================
+    # Convierte el registro de asignación almacenado en la base de datos
+    # en el modelo público de respuesta.
+    # Recupera los datos del usuario y su rol para complementar la información.
+    # Calcula si la asignación está activa considerando el estado del usuario
+    # y la fecha de finalización de su participación en la obra.
     @staticmethod
     def _enriquecer_asignacion(
         session: Session, asig: ObrasAsignaciones
@@ -105,7 +127,16 @@ class AsignacionObraService:
             nombre_usuario=usuario.nombre_completo if usuario else None,
             rol_nombre=rol.nombre if rol else None,
         )
-
+    # ========================================================
+    # ASIGNACIÓN DE UN USUARIO A UNA OBRA
+    # ========================================================
+    # Registra la incorporación de un usuario operativo a una obra.
+    # Verifica que la obra exista, que el usuario esté activo y que
+    # pertenezca a uno de los roles operativos permitidos.
+    # Comprueba que no exista otro usuario activo del mismo rol en la obra,
+    # evitando duplicidad de responsables operativos.
+    # Finalmente, registra la asignación, evalúa la activación de la obra,
+    # genera el evento de auditoría y devuelve los datos enriquecidos.
     @staticmethod
     def asignar_usuario_a_obra(
         session: Session,
@@ -144,7 +175,9 @@ class AsignacionObraService:
                 )
             ).all()
         )
-
+        # Recorre las asignaciones encontradas y compara los roles.
+        # Si ya existe un usuario activo con el mismo rol, impide la asignación
+        # e indica que debe utilizarse el procedimiento de relevo operativo.
         for a in asignaciones_vigentes:
             u_actual = session.get(Usuarios, a.id_usuario)
             if (
@@ -190,7 +223,13 @@ class AsignacionObraService:
             ip_origen=ip_origen,
         )
         return AsignacionObraService._enriquecer_asignacion(session, nueva_asig)
-
+    # ========================================================
+    # CONSULTA DEL HISTORIAL DE ASIGNACIONES DE UNA OBRA
+    # ========================================================
+    # Recupera todas las asignaciones registradas para una obra,
+    # ordenándolas desde el registro más reciente hasta el más antiguo.
+    # Enriquece cada registro con el nombre, rol y estado de actividad
+    # del usuario para generar la respuesta pública.
     @staticmethod
     def listar_asignaciones_por_obra(
         session: Session, id_obra: int
@@ -206,7 +245,15 @@ class AsignacionObraService:
         return [
             AsignacionObraService._enriquecer_asignacion(session, a) for a in asignaciones
         ]
-
+    # ========================================================
+    # DESVINCULACIÓN DE UN USUARIO DE UNA OBRA
+    # ========================================================
+    # Finaliza la participación de un usuario operativo en una obra.
+    # Recupera la asignación, la obra y los datos del usuario involucrado.
+    # Actualiza la fecha de finalización de la asignación y cambia el estado
+    # de la obra a ALERTA_VACANTE_OPERATIVA cuando se encuentra el catálogo.
+    # Finalmente, guarda los cambios, registra la baja en auditoría y devuelve
+    # un mensaje con la alerta del rol que requiere un suplente.
     @staticmethod
     def desvincular_usuario_de_obra(
         session: Session, id_asignacion: int, admin_actual: Usuarios, ip_origen: str
@@ -251,7 +298,15 @@ class AsignacionObraService:
             "estado_obra": "ALERTA_VACANTE_OPERATIVA",
             "alerta_sistema": f"Requiere suplente de: {rol_nombre}",
         }
-
+    # ========================================================
+    # EJECUCIÓN DE RELEVO OPERATIVO
+    # ========================================================
+    # Sustituye a un integrante del equipo operativo por otro usuario activo
+    # que tenga exactamente el mismo rol.
+    # Finaliza la asignación del usuario saliente y registra una nueva
+    # asignación para el usuario entrante, conservando el historial.
+    # Después evalúa nuevamente las condiciones de activación de la obra,
+    # registra el movimiento en auditoría y devuelve los datos del relevo.
     @staticmethod
     def ejecutar_relevo_operativo(
         session: Session,
