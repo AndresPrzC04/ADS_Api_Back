@@ -451,10 +451,14 @@ class SupervisionCalidadService:
 
         SupervisionCalidadService._validar_minimo_evidencias_reporte(session, reporte.id_reporte)
 
+   # Comprobar que el avance fisico reportado cumpla con las condiciones de progresivdad
+   # antes de realizar la firma.
         SupervisionCalidadService._validar_progresividad_avance(
             session, reporte.id_obra, reporte.porcentaje_avance_reportado
         )
 
+   # Confirma nuevamente las credenciales del supervisor y solicita la generacion de la firma 
+   # electronica mediante SAT.
         sello = revalidar_credenciales_y_firmar_sat(
             correo_confirmacion=firma_in.correo_confirmacion,
             password_confirmacion=firma_in.password_confirmacion,
@@ -464,6 +468,7 @@ class SupervisionCalidadService:
             cadena_original=f"REPORTE-SUP:{reporte.id_reporte}-OBRA:{reporte.id_obra}-FECHA:{reporte.fecha_reporte}",
         )
 
+   # Actualiza el estado del reporte a FIRMADO y almacena la informacion correspondiente a su firma electronica.
         reporte.id_estatus_reporte = SupervisionCalidadService._obtener_estatus_reporte_id(
             session, "FIRMADO"
         )
@@ -473,6 +478,8 @@ class SupervisionCalidadService:
         session.commit()
         session.refresh(reporte)
 
+   # Registra el corte de avance fisico correspondiente al reporte firmado para mantener actualizado el seguimiento de la obra.
+
         DirectivoFiniquitoService.registrar_corte_avance(
             session=session,
             id_obra=reporte.id_obra,
@@ -481,6 +488,7 @@ class SupervisionCalidadService:
             id_reporte=reporte.id_reporte,
         )
 
+   # Registra la operacion de firma en el historial de auditoria para conservar evidencia de la accion realizada
         AuditoriaService.registrar_evento(
             session=session,
             id_usuario=supervisor.id_usuario,
@@ -507,6 +515,7 @@ class SupervisionCalidadService:
     ) -> List[models.ReporteDiarioSupervisionPublic]:
         """Consulta paginada de reportes diarios de supervisión de una obra."""
         limit_seguro = min(max(1, limit), 100)
+       # Obtiene los reportes correspondientes a la obra, ordenandolos por fecha de registro de forma descendente.
         reportes = list(
             session.exec(
                 select(ReporteDiarioSupervision)
@@ -526,17 +535,18 @@ class SupervisionCalidadService:
         concepto = session.get(ObraConceptos, prueba_in.id_obra_concepto)
         if not concepto:
             raise HTTPException(status_code=404, detail="Concepto de obra no encontrado.")
+   # Verifica que el tipo de ensayo exista y se encuentre activo para permitir su utilizacion en el registro.
 
         tipo_ensayo = session.get(CatTipoEnsayo, prueba_in.id_tipo_ensayo)
         if not tipo_ensayo or not tipo_ensayo.activo:
             raise HTTPException(
                 status_code=404, detail="Tipo de ensayo de laboratorio no válido."
             )
-
+# Verifica que el reporte del laboratorio tenga un formato y tamaño permitidos antes de guardar la informacion.
         validar_formato_y_tamano_archivo(
             prueba_in.url_reporte_laboratorio, (".pdf", ".jpg", ".jpeg", ".png")
         )
-
+# Obtiene el estado correspondiente al dictamen de calidad para relacionarlo con el nuevo registro.
         est_dictamen = obtener_estatus_por_clave(
             session,
             "CALIDAD",
@@ -555,6 +565,7 @@ class SupervisionCalidadService:
             valor_obtenido=prueba_in.valor_obtenido,
             url_reporte_laboratorio=prueba_in.url_reporte_laboratorio,
         )
+# Guarda el resultado de la prueba en la base de datos y actualiza el registro para devolver la informacion completa.
         session.add(nueva)
         session.commit()
         session.refresh(nueva)
@@ -577,6 +588,7 @@ class SupervisionCalidadService:
             ).all()
         )
         resultado: List[models.ControlCalidadPruebaPublic] = []
+# Completa cada resultado con la clave de su dictamen para facilitar la identificacion del estado de calidad.
         for p in pruebas:
             est = session.get(CatEstatus, p.id_estatus_dictamen)
             resultado.append(
